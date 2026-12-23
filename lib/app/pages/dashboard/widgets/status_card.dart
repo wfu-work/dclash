@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../../domains/core_status.dart';
+import '../../../../platform/port_conflict.dart';
 import '../../../../services/core_service.dart';
 import '../../../widgets/app_widgets.dart';
 import '../dashboard_controller.dart';
@@ -126,17 +127,33 @@ class StatusCard extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
         style: Theme.of(context).textTheme.bodySmall,
       ),
-      if (core.error.value case final message?) ...[
-        const SizedBox(height: 12),
-        _errorPanel(
-          context,
-          message,
-          categoryKey: core.errorCategoryLabel,
-          recovering: core.recovering.value,
-          recoveryAttempt: core.recoveryAttempt.value,
-          recoveryExhausted: core.recoveryExhausted.value,
-        ),
-      ],
+      AppAnimatedReveal(
+        visible: core.error.value != null || core.portConflict.value != null,
+        child: core.portConflict.value != null
+            ? Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: _portConflictPanel(
+                  context,
+                  core.portConflict.value!,
+                  busy:
+                      core.status.value == CoreStatus.starting ||
+                      core.status.value == CoreStatus.stopping,
+                ),
+              )
+            : core.error.value == null
+            ? const SizedBox.shrink()
+            : Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: _errorPanel(
+                  context,
+                  core.error.value!,
+                  categoryKey: core.errorCategoryLabel,
+                  recovering: core.recovering.value,
+                  recoveryAttempt: core.recoveryAttempt.value,
+                  recoveryExhausted: core.recoveryExhausted.value,
+                ),
+              ),
+      ),
       if (includeUptime) ...[const SizedBox(height: 22), _uptime(context)],
     ],
   );
@@ -205,6 +222,97 @@ class StatusCard extends StatelessWidget {
       ),
     ],
   );
+
+  Widget _portConflictPanel(
+    BuildContext context,
+    PortConflictInfo conflict, {
+    required bool busy,
+  }) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final titleKey = conflict.isControllerPort
+        ? 'portConflictControllerTitle'
+        : 'portConflictMixedTitle';
+    final occupant = conflict.formattedOccupant;
+    final detail = occupant != null
+        ? 'portConflictMessageWithProcess'.trParams({
+            'process': occupant,
+            'port': '${conflict.port}',
+          })
+        : 'portConflictMessageGeneric'.trParams({'port': '${conflict.port}'});
+    final suggested = conflict.suggestedPort;
+    return Container(
+      key: const ValueKey('dashboardPortConflictPanel'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colors.errorContainer,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: colors.error.withValues(alpha: .3)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AppIcon(AppIcons.warning, size: 18, color: colors.error),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  titleKey.trParams({'port': '${conflict.port}'}),
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colors.onErrorContainer,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                SelectableText(
+                  detail,
+                  maxLines: 5,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onErrorContainer,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (suggested != null)
+                      FilledButton.icon(
+                        key: const ValueKey('dashboardSwitchPortAction'),
+                        onPressed: busy
+                            ? null
+                            : () => _switchPort(context, conflict, suggested),
+                        icon: const AppIcon(AppIcons.refresh, size: 15),
+                        label: Text(
+                          'portConflictSwitchTo'.trParams({
+                            'port': '$suggested',
+                          }),
+                        ),
+                      ),
+                    OutlinedButton(
+                      key: const ValueKey('dashboardCustomPortAction'),
+                      onPressed: busy
+                          ? null
+                          : () => _promptCustomPort(context, conflict),
+                      child: Text('portConflictCustomPort'.tr),
+                    ),
+                    TextButton(
+                      key: const ValueKey('dashboardRetryConnectAction'),
+                      onPressed: busy ? null : () => _retryConnect(context),
+                      child: Text('portConflictRetry'.tr),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _errorPanel(
     BuildContext context,
@@ -281,5 +389,53 @@ class StatusCard extends StatelessWidget {
     } on Object catch (error) {
       if (context.mounted) showAppError(context, error);
     }
+  }
+
+  Future<void> _retryConnect(BuildContext context) async {
+    try {
+      await controller.retryConnect();
+    } on Object catch (error) {
+      if (context.mounted) showAppError(context, error);
+    }
+  }
+
+  Future<void> _switchPort(
+    BuildContext context,
+    PortConflictInfo conflict,
+    int newPort,
+  ) async {
+    try {
+      await controller.switchConflictPort(conflict, newPort);
+      if (context.mounted) {
+        AppMessage.success(
+          context,
+          'portConflictSwitched'.trParams({'port': '$newPort'}),
+        );
+      }
+    } on Object catch (error) {
+      if (context.mounted) showAppError(context, error);
+    }
+  }
+
+  Future<void> _promptCustomPort(
+    BuildContext context,
+    PortConflictInfo conflict,
+  ) async {
+    final fallback =
+        conflict.suggestedPort ??
+        (conflict.port < 65535 ? conflict.port + 1 : 7891);
+    final raw = await AppDialogs.prompt(
+      context,
+      title: 'portConflictPromptTitle'.tr,
+      initialValue: '$fallback',
+      hint: 'portConflictPromptHint'.tr,
+    );
+    if (raw == null || !context.mounted) return;
+    final parsed = int.tryParse(raw.trim());
+    if (parsed == null || parsed < 1 || parsed > 65535) {
+      AppMessage.error(context, 'portConflictInvalidPort'.tr);
+      return;
+    }
+    await _switchPort(context, conflict, parsed);
   }
 }

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:dclash_flutter/domains/clash_profile.dart';
 import 'package:dclash_flutter/services/profile_service.dart';
 import 'package:dclash_flutter/utils/bounded_http.dart';
 import 'package:dclash_flutter/utils/yaml_config.dart';
@@ -350,4 +351,84 @@ void main() {
     expect(profiles.profiles.single.id, first.id);
     expect(await profiles.readContent(first), 'proxies: []');
   });
+  test(
+    'editing, removing, and restoring profiles clean up superseded YAML files',
+    () async {
+      final dataDir = Directory('${directory.path}/profiles/data');
+      final first = await profiles.saveContent(
+        name: 'A',
+        content: 'proxies: []',
+      );
+      final firstPath = first.path;
+      expect(await File(firstPath).exists(), isTrue);
+
+      final updated = await profiles.saveContent(
+        id: first.id,
+        name: 'A2',
+        content: 'proxies: []\nrules: []',
+      );
+      expect(updated.path, isNot(firstPath));
+      expect(await File(firstPath).exists(), isFalse);
+      expect(await File(updated.path).exists(), isTrue);
+
+      final snapshot = await profiles.exportSnapshot();
+      final second = await profiles.saveContent(
+        name: 'B',
+        content: 'proxies: []',
+      );
+      final secondPath = second.path;
+      await profiles.remove(second.id);
+      expect(await File(secondPath).exists(), isFalse);
+
+      final preRestorePath = profiles.profiles.single.path;
+      await profiles.restoreSnapshot(snapshot);
+      expect(await File(preRestorePath).exists(), isFalse);
+      final filesOnDisk = dataDir
+          .listSync()
+          .whereType<File>()
+          .map((file) => file.path)
+          .toSet();
+      expect(filesOnDisk, {profiles.profiles.single.path});
+    },
+  );
+  test(
+    'expire=0 and legacy Unix-epoch expiresAt normalize to no expiration',
+    () async {
+      var expireHeader = 'expire=0';
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final subscription = server.listen((request) async {
+        request.response.headers.set(
+          'subscription-userinfo',
+          'upload=0; download=1024; total=500000; $expireHeader',
+        );
+        request.response.write('proxies: []');
+        await request.response.close();
+      });
+      try {
+        final url = 'http://127.0.0.1:${server.port}/permanent';
+        final imported = await profiles.importUrl(url);
+        expect(imported.expiresAt, isNull);
+        expect(imported.effectiveExpiresAt, isNull);
+
+        // Transitioning from a dated expiry back to expire=0 clears expiresAt.
+        expireHeader = 'expire=1900000000';
+        await profiles.refresh(imported.id);
+        expect(profiles.profiles.single.effectiveExpiresAt, isNotNull);
+        expireHeader = 'expire=0';
+        await profiles.refresh(imported.id);
+        expect(profiles.profiles.single.expiresAt, isNull);
+
+        // Legacy persisted 1970-01-01 JSON entries also normalize to null.
+        final decoded = ClashProfile.fromJson({
+          ...imported.toJson(),
+          'expiresAt': DateTime.fromMillisecondsSinceEpoch(0).toIso8601String(),
+        });
+        expect(decoded.expiresAt, isNull);
+        expect(decoded.effectiveExpiresAt, isNull);
+      } finally {
+        await subscription.cancel();
+        await server.close(force: true);
+      }
+    },
+  );
 }

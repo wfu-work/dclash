@@ -1,22 +1,103 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:get/get.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../domains/resource_item.dart';
+import '../domains/settings_slices.dart';
+import '../storage/local_json_store.dart';
 
 class SettingsService extends GetxService {
-  SettingsService({this.memoryOnly = false, this.preferences});
+  SettingsService({this.memoryOnly = false, this.preferences, this.directory});
+
+  static const storageKey = 'cloudrift.settings.v1';
+  static const currentSchemaVersion = 2;
+  static const heavyBlobKeys = {'scripts', 'resources', 'proxySelections'};
 
   final bool memoryOnly;
   final SharedPreferences? preferences;
+  final Directory? directory;
   SharedPreferences? _preferences;
+  LocalJsonStore? _coreStore;
+  final Map<String, LocalJsonStore> _blobStores = <String, LocalJsonStore>{};
+  final Map<String, dynamic> _unknownFields = <String, dynamic>{};
+
   final fields = <String, dynamic>{}.obs;
+  final appearanceVersion = 0.obs;
+  final networkVersion = 0.obs;
+  final observabilityVersion = 0.obs;
+  final recoveredFromCorruption = false.obs;
+  String? corruptPayload;
+
   final _secrets = <String, String>{};
   final _secure = const FlutterSecureStorage();
   Future<void> _writes = Future.value();
+  String? _validatedResources;
+
+  static const _appearanceKeys = {
+    'themeMode',
+    'accent',
+    'pureBlack',
+    'motionPreference',
+    'fontFamily',
+    'locale',
+  };
+
+  static const _networkKeys = {
+    'mode',
+    'mixedPort',
+    'systemProxy',
+    'tunEnabled',
+    'allowLan',
+    'ipv6',
+    'logLevel',
+    'stack',
+    'dnsOverride',
+    'tunOverride',
+    'snifferOverride',
+    'ntpOverride',
+    'addedRules',
+    'hosts',
+    'controllerEnabled',
+    'controllerPort',
+    'bypassDomains',
+    'accessControlEnabled',
+    'accessControlMode',
+    'accessControlPackages',
+    'allowBypass',
+    'unifiedDelay',
+    'tcpConcurrent',
+    'testUrl',
+    'testTimeout',
+  };
+
+  static const _observabilityKeys = {
+    'historyRetentionDays',
+    'recordTraffic',
+    'recordTimeline',
+    'recordNodeQuality',
+    'recordHealthHistory',
+    'pollIntervalSeconds',
+    'backgroundIntervalSeconds',
+    'reduceBackgroundRefresh',
+  };
+
+  /// Non-reactive snapshot of current settings for callers subscribed to a
+  /// narrower signal such as [appearanceVersion], [networkVersion], or
+  /// [observabilityVersion].
+  Map<String, dynamic> get rawFields {
+    // ignore: invalid_use_of_protected_member
+    return fields.value;
+  }
+
+  AppearanceSettings get appearance => AppearanceSettings.fromMap(rawFields);
+  NetworkSettings get network => NetworkSettings.fromMap(rawFields);
+  ObservabilitySettings get observability =>
+      ObservabilitySettings.fromMap(rawFields);
 
   static const defaults = <String, dynamic>{
     'mode': 'rule',
@@ -29,6 +110,8 @@ class SettingsService extends GetxService {
     'stack': 'mixed',
     'themeMode': 'system',
     'pureBlack': false,
+    'floatingCardLayout': true,
+    'motionPreference': 'system',
     'fontFamily': 'system',
     'locale': 'zh_CN',
     'accent': 'blue',
@@ -103,15 +186,130 @@ class SettingsService extends GetxService {
     'tcpConcurrent': true,
   };
 
-  Future<void> initialize() async {
-    if (!memoryOnly) {
-      _preferences ??= preferences ?? await SharedPreferences.getInstance();
+  bool get _fileBacked => !memoryOnly && directory != null;
+
+  void _initStores() {
+    if (!_fileBacked || _coreStore != null) return;
+    final settingsDir = Directory(p.join(directory!.path, 'settings'));
+    final blobsDir = Directory(p.join(settingsDir.path, 'blobs'));
+    _coreStore = PrivateFileJsonStore(
+      directory: settingsDir,
+      filename: 'preferences.v1.json',
+    );
+    for (final key in heavyBlobKeys) {
+      _blobStores[key] = PrivateFileJsonStore(
+        directory: blobsDir,
+        filename: '$key.v1.txt',
+      );
     }
-    final stored = _preferences?.getString('cloudrift.settings.v1');
-    final values = stored == null ? <String, dynamic>{} : _decode(stored);
-    values.removeWhere((key, _) => !defaults.containsKey(key));
+  }
+
+  Future<void> initialize() async {
+    recoveredFromCorruption.value = false;
+    corruptPayload = null;
+    _unknownFields.clear();
+
+    String? stored;
+    var migratedFromLegacy = false;
+    SharedPreferences? legacyPrefs;
+
+    if (_fileBacked) {
+      _initStores();
+      try {
+        stored = await _coreStore!.read();
+      } on FormatException catch (_) {
+        recoveredFromCorruption.value = true;
+      }
+      if (stored == null && !recoveredFromCorruption.value) {
+        try {
+          legacyPrefs = preferences ?? await SharedPreferences.getInstance();
+          stored = legacyPrefs.getString(storageKey);
+          migratedFromLegacy = stored != null && stored.isNotEmpty;
+        } on Object {
+          stored = null;
+        }
+      }
+    } else if (!memoryOnly) {
+      _preferences ??= preferences ?? await SharedPreferences.getInstance();
+      stored = _preferences?.getString(storageKey);
+    }
+
+    final decoded = <String, dynamic>{};
+    if (stored != null && stored.isNotEmpty) {
+      try {
+        decoded.addAll(_decode(stored));
+      } on FormatException {
+        recoveredFromCorruption.value = true;
+        corruptPayload = stored;
+      }
+    }
+
+    final hadInlineBlobs = decoded.keys.any(heavyBlobKeys.contains);
+    final storedSchemaVersion = decoded['schemaVersion'];
+    final values = <String, dynamic>{};
+    for (final entry in decoded.entries) {
+      if (entry.key == 'schemaVersion') continue;
+      if (defaults.containsKey(entry.key)) {
+        values[entry.key] = entry.value;
+      } else {
+        _unknownFields[entry.key] = entry.value;
+      }
+    }
+
+    final inlineBlobs = <String, String>{};
+    if (_fileBacked) {
+      for (final key in heavyBlobKeys) {
+        final inline = values[key];
+        if (inline is String) {
+          inlineBlobs[key] = inline;
+        }
+        try {
+          final blobText = await _blobStores[key]!.read();
+          if (blobText != null) {
+            values[key] = blobText;
+          }
+        } on FormatException {
+          recoveredFromCorruption.value = true;
+          values.remove(key);
+        }
+      }
+    }
+
     _migrateDashboardLayout(values);
-    fields.assignAll(_validated({...defaults, ...values}));
+    Map<String, dynamic> validated;
+    try {
+      validated = _validated({...defaults, ...values});
+    } on FormatException {
+      recoveredFromCorruption.value = true;
+      corruptPayload ??= stored;
+      _unknownFields.clear();
+      validated = _validated({...defaults});
+    }
+
+    if (_fileBacked &&
+        !recoveredFromCorruption.value &&
+        (migratedFromLegacy ||
+            hadInlineBlobs ||
+            (stored != null &&
+                stored.isNotEmpty &&
+                storedSchemaVersion != currentSchemaVersion))) {
+      for (final key in heavyBlobKeys) {
+        if (inlineBlobs.containsKey(key)) {
+          await _blobStores[key]!.write(validated[key] as String);
+        }
+      }
+      await _coreStore!.write(_encodeCore(validated));
+      if (migratedFromLegacy && legacyPrefs != null) {
+        try {
+          await legacyPrefs.remove(storageKey);
+        } on Object {
+          // Best-effort cleanup after atomic file migration.
+        }
+      }
+    }
+
+    _validatedResources = validated['resources'] as String?;
+    _publishFields(validated, bumpVersions: false);
   }
 
   static void _migrateDashboardLayout(Map<String, dynamic> values) {
@@ -182,14 +380,30 @@ class SettingsService extends GetxService {
     if (values.keys.any((key) => !defaults.containsKey(key))) {
       throw const FormatException('Unknown setting');
     }
-    await _persist(_validated({...fields, ...values}));
+    final skipResources = !values.containsKey('resources')
+        ? _validatedResources
+        : null;
+    await _persist(
+      _validated({
+        ...rawFields,
+        ...values,
+      }, skipValidatedResources: skipResources),
+      touchedKeys: values.keys.toSet(),
+    );
   });
 
   Future<void> set(String key, dynamic value) => _enqueue(() async {
     if (!defaults.containsKey(key)) {
       throw ArgumentError.value(key, 'key', 'Unknown setting');
     }
-    await _persist(_validated({...fields, key: value}));
+    final skipResources = key != 'resources' ? _validatedResources : null;
+    await _persist(
+      _validated({
+        ...rawFields,
+        key: value,
+      }, skipValidatedResources: skipResources),
+      touchedKeys: {key},
+    );
   });
 
   /// Compares inside the persistence queue, including any pending restore.
@@ -201,8 +415,15 @@ class SettingsService extends GetxService {
     if (defaults[key] is! String) {
       throw ArgumentError.value(key, 'key', 'Expected a string setting');
     }
-    if (fields[key] != expected) return false;
-    await _persist(_validated({...fields, key: value}));
+    if (rawFields[key] != expected) return false;
+    final skipResources = key != 'resources' ? _validatedResources : null;
+    await _persist(
+      _validated({
+        ...rawFields,
+        key: value,
+      }, skipValidatedResources: skipResources),
+      touchedKeys: {key},
+    );
     return true;
   });
 
@@ -210,7 +431,7 @@ class SettingsService extends GetxService {
     final known = Map<String, dynamic>.from(values)
       ..removeWhere((key, _) => !defaults.containsKey(key));
     _migrateDashboardLayout(known);
-    await _persist(_validated({...defaults, ...known}));
+    await _persist(_validated({...defaults, ...known}), touchedKeys: null);
   });
 
   Map<String, dynamic> export() => {
@@ -221,15 +442,110 @@ class SettingsService extends GetxService {
             : entry.value,
   };
 
-  Future<void> _persist(Map<String, dynamic> next) async {
-    if (!memoryOnly) {
+  String _encodeCore(Map<String, dynamic> next) => jsonEncode({
+    'schemaVersion': currentSchemaVersion,
+    ..._unknownFields,
+    for (final entry in next.entries)
+      if (!heavyBlobKeys.contains(entry.key)) entry.key: entry.value,
+  });
+
+  String _encodeLegacy(Map<String, dynamic> next) => jsonEncode({
+    'schemaVersion': currentSchemaVersion,
+    ..._unknownFields,
+    ...next,
+  });
+
+  Future<void> _persist(
+    Map<String, dynamic> next, {
+    required Set<String>? touchedKeys,
+  }) async {
+    if (_fileBacked) {
+      _initStores();
+      final blobsToWrite = touchedKeys == null
+          ? heavyBlobKeys
+          : touchedKeys.where(heavyBlobKeys.contains);
+      for (final key in blobsToWrite) {
+        await _blobStores[key]!.write(next[key] as String);
+      }
+      final shouldWriteCore =
+          touchedKeys == null ||
+          touchedKeys.any((key) => !heavyBlobKeys.contains(key));
+      if (shouldWriteCore) {
+        await _coreStore!.write(_encodeCore(next));
+      }
+    } else if (!memoryOnly) {
       final saved = await _preferences!.setString(
-        'cloudrift.settings.v1',
-        jsonEncode(next),
+        storageKey,
+        _encodeLegacy(next),
       );
       if (!saved) throw StateError('Could not save settings');
     }
-    fields.assignAll(next);
+    _validatedResources = next['resources'] as String?;
+    _publishFields(next, bumpVersions: true);
+  }
+
+  void _publishFields(Map<String, dynamic> next, {required bool bumpVersions}) {
+    // Mutate the backing map and call refresh() once instead of assignAll(),
+    // which emits twice (clear + addAll) in GetX.
+    // ignore: invalid_use_of_protected_member
+    final current = fields.value;
+    var changed = current.length != next.length;
+    var appearanceChanged = false;
+    var networkChanged = false;
+    var observabilityChanged = false;
+    if (!changed) {
+      for (final entry in next.entries) {
+        if (!_sameSettingValue(current[entry.key], entry.value)) {
+          changed = true;
+          if (_appearanceKeys.contains(entry.key)) appearanceChanged = true;
+          if (_networkKeys.contains(entry.key)) networkChanged = true;
+          if (_observabilityKeys.contains(entry.key)) {
+            observabilityChanged = true;
+          }
+        }
+      }
+    } else {
+      for (final key in _appearanceKeys) {
+        if (!_sameSettingValue(current[key], next[key])) {
+          appearanceChanged = true;
+          break;
+        }
+      }
+      for (final key in _networkKeys) {
+        if (!_sameSettingValue(current[key], next[key])) {
+          networkChanged = true;
+          break;
+        }
+      }
+      for (final key in _observabilityKeys) {
+        if (!_sameSettingValue(current[key], next[key])) {
+          observabilityChanged = true;
+          break;
+        }
+      }
+    }
+    if (!changed) return;
+    current
+      ..clear()
+      ..addAll(next);
+    fields.refresh();
+    if (bumpVersions) {
+      if (appearanceChanged) appearanceVersion.value++;
+      if (networkChanged) networkVersion.value++;
+      if (observabilityChanged) observabilityVersion.value++;
+    }
+  }
+
+  static bool _sameSettingValue(Object? a, Object? b) {
+    if (identical(a, b)) return true;
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (a[i] != b[i]) return false;
+      }
+      return true;
+    }
+    return a == b;
   }
 
   Future<T> _enqueue<T>(Future<T> Function() write) {
@@ -251,7 +567,10 @@ class SettingsService extends GetxService {
     }
   }
 
-  static Map<String, dynamic> _validated(Map<String, dynamic> data) {
+  static Map<String, dynamic> _validated(
+    Map<String, dynamic> data, {
+    String? skipValidatedResources,
+  }) {
     for (final entry in defaults.entries) {
       final value = data[entry.key];
       final valid = switch (entry.value) {
@@ -281,6 +600,7 @@ class SettingsService extends GetxService {
     }
     for (final choice in {
       'accent': ['blue', 'purple', 'green', 'orange', 'pink'],
+      'motionPreference': ['system', 'full', 'reduced'],
       'fontFamily': ['system', 'JetBrainsMono'],
       'proxySort': ['default', 'name', 'delay'],
       'proxyLayout': ['grid', 'list'],
@@ -360,7 +680,11 @@ class SettingsService extends GetxService {
         throw const FormatException('Shortcut modifiers must be unique');
       }
     }
-    ResourceEnvelope.decode(data['resources'] as String);
+    final resourcesRaw = data['resources'] as String;
+    if (skipValidatedResources == null ||
+        resourcesRaw != skipValidatedResources) {
+      ResourceEnvelope.decode(resourcesRaw);
+    }
     return {
       for (final entry in data.entries)
         entry.key: entry.value is List

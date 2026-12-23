@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../domains/node_quality.dart';
+import '../storage/local_json_store.dart';
 import 'core_service.dart';
 
 /// Bounded local latency history from existing delay-test results.
@@ -14,42 +16,66 @@ class NodeQualityService extends GetxService {
     this.core, {
     this.memoryOnly = false,
     this.preferences,
+    this.directory,
+    this.store,
     DateTime Function()? clock,
     this.maxSamplesPerNode = 1440,
     this.maxNodes = 200,
   }) : _clock = clock ?? DateTime.now;
 
   static const storageKey = 'cloudrift.node-quality.v1';
+  static const storageFilename = 'node_quality.v1.json';
   static const retention = Duration(days: 30);
   final CoreService core;
   final bool memoryOnly;
   final SharedPreferences? preferences;
+  final Directory? directory;
+  final LocalJsonStore? store;
   final DateTime Function() _clock;
   final int maxSamplesPerNode, maxNodes;
   final revision = 0.obs;
   final running = false.obs;
   final _observedDelays = <String, int>{};
   final _samples = <String, List<NodeQualitySample>>{};
-  SharedPreferences? _preferences;
+  LocalJsonStore? _store;
   Worker? _worker, _settingsWorker;
   Future<void> _writes = Future.value();
   Timer? _timer;
+  int? _lastRetentionDays;
+  int? _cachedStoredBytes;
   bool _initialized = false;
+  bool _closed = false;
 
   Future<void> initialize() async {
     if (_initialized) return;
     _initialized = true;
+    _store = resolveLocalJsonStore(
+      memoryOnly: memoryOnly,
+      filename: storageFilename,
+      legacyKey: storageKey,
+      directory: directory,
+      preferences: preferences,
+      store: store,
+    );
     if (!memoryOnly) {
-      _preferences = preferences ?? await SharedPreferences.getInstance();
-      _restore(_preferences!.getString(storageKey));
+      _restore(await _store!.read());
     }
     _prune();
+    _lastRetentionDays =
+        core.settings.fields['historyRetentionDays'] as int? ??
+        retention.inDays;
     _observedDelays.addAll(core.delays);
     _worker = ever(core.delays, _recordDelays);
     _settingsWorker = ever(core.settings.fields, (_) {
-      _prune();
-      revision.value++;
-      _scheduleSave();
+      final days =
+          core.settings.fields['historyRetentionDays'] as int? ??
+          retention.inDays;
+      if (days == _lastRetentionDays) return;
+      _lastRetentionDays = days;
+      if (_prune()) {
+        revision.value++;
+        _scheduleSave();
+      }
     });
   }
 
@@ -70,6 +96,7 @@ class NodeQualityService extends GetxService {
     }
     if (!changed) return;
     _prune();
+    _cachedStoredBytes = null;
     revision.value++;
     _scheduleSave();
   }
@@ -140,17 +167,20 @@ class NodeQualityService extends GetxService {
     }
   }
 
-  void _prune() {
+  bool _prune() {
+    var removed = false;
     final cutoff = _clock().toUtc().subtract(
       Duration(
         days: core.settings.fields['historyRetentionDays'] as int? ?? 30,
       ),
     );
     _samples.removeWhere((_, values) {
+      final before = values.length;
       values.removeWhere((sample) => sample.at.isBefore(cutoff));
       if (values.length > maxSamplesPerNode) {
         values.removeRange(0, values.length - maxSamplesPerNode);
       }
+      if (values.length != before) removed = true;
       return values.isEmpty;
     });
     if (_samples.length > maxNodes) {
@@ -162,8 +192,11 @@ class NodeQualityService extends GetxService {
         });
       for (final name in names.take(_samples.length - maxNodes)) {
         _samples.remove(name);
+        removed = true;
       }
     }
+    if (removed) _cachedStoredBytes = null;
+    return removed;
   }
 
   void _restore(String? raw) {
@@ -191,12 +224,13 @@ class NodeQualityService extends GetxService {
           // A malformed node must not prevent other histories from loading.
         }
       }
+      _cachedStoredBytes = null;
     } on FormatException {
       // A future valid delay result replaces corrupt history.
     }
   }
 
-  int get storedBytes => utf8
+  int get storedBytes => _cachedStoredBytes ??= utf8
       .encode(
         jsonEncode({
           'version': 1,
@@ -210,11 +244,13 @@ class NodeQualityService extends GetxService {
 
   Future<void> clear() async {
     _samples.clear();
+    _cachedStoredBytes = null;
     revision.value++;
     await flush();
   }
 
   void _scheduleSave() {
+    if (_closed) return;
     _timer ??= Timer(const Duration(seconds: 2), () {
       _timer = null;
       unawaited(flush().catchError((Object _) {}));
@@ -225,19 +261,17 @@ class NodeQualityService extends GetxService {
     _timer?.cancel();
     _timer = null;
     final result = _writes.then((_) async {
+      final encoded = jsonEncode({
+        'version': 1,
+        'nodes': {
+          for (final entry in _samples.entries)
+            entry.key: entry.value.map((sample) => sample.toMap()).toList(),
+        },
+      });
       if (!memoryOnly) {
-        final saved = await _preferences!.setString(
-          storageKey,
-          jsonEncode({
-            'version': 1,
-            'nodes': {
-              for (final entry in _samples.entries)
-                entry.key: entry.value.map((sample) => sample.toMap()).toList(),
-            },
-          }),
-        );
-        if (!saved) throw StateError('Could not save node quality history');
+        await _store!.write(encoded);
       }
+      _cachedStoredBytes = utf8.encode(encoded).length;
     });
     _writes = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return result;
@@ -245,6 +279,10 @@ class NodeQualityService extends GetxService {
 
   @override
   void onClose() {
+    if (_closed) return;
+    _closed = true;
+    _timer?.cancel();
+    _timer = null;
     _worker?.dispose();
     _settingsWorker?.dispose();
     unawaited(flush().catchError((Object _) {}));

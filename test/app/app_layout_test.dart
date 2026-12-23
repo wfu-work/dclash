@@ -8,11 +8,10 @@ import 'package:dclash_flutter/app/pages/settings/backup_view.dart';
 import 'package:dclash_flutter/app/pages/settings/licenses_view.dart';
 import 'package:dclash_flutter/app/pages/settings/settings_view.dart';
 import 'package:dclash_flutter/app/pages/workspace/workspace_controller.dart';
-import 'package:dclash_flutter/app/widgets/app_dialogs.dart';
 import 'package:dclash_flutter/app/widgets/app_navigation_item.dart';
 import 'package:dclash_flutter/app/widgets/app_system_ui.dart';
+import 'package:dclash_flutter/app/widgets/app_widgets.dart';
 import 'package:dclash_flutter/app/widgets/app_workspace_surface.dart';
-import 'package:dclash_flutter/app/widgets/connect_button.dart';
 import 'package:dclash_flutter/configs/localization/app_translations.dart';
 import 'package:dclash_flutter/domains/clash_connection.dart';
 import 'package:dclash_flutter/domains/clash_profile.dart';
@@ -90,6 +89,111 @@ void main() {
     expect(surface.color, Colors.white);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'desktop switches between floating card and docked layouts with top bar',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1240, 850));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(const CloudriftApp());
+      await tester.pumpAndSettle();
+
+      // Default floating card layout: top bar sits outside the rounded card.
+      final workspaceTopBar = find.byKey(const ValueKey('workspaceTopBar'));
+      final workspaceCard = find.byKey(
+        const ValueKey('workspaceContentSurface'),
+      );
+      expect(workspaceTopBar, findsOneWidget);
+      expect(workspaceCard, findsOneWidget);
+      expect(
+        find.descendant(of: workspaceCard, matching: workspaceTopBar),
+        findsNothing,
+      );
+      final floatingCardMaterial = tester.widget<Material>(workspaceCard);
+      expect(floatingCardMaterial.shape, isNotNull);
+      final floatingCardRect = tester.getRect(workspaceCard);
+      final topBarRect = tester.getRect(workspaceTopBar);
+      expect(floatingCardRect.top, greaterThanOrEqualTo(topBarRect.bottom));
+      expect(floatingCardRect.right, lessThan(1240));
+      expect(floatingCardRect.bottom, lessThan(850));
+
+      // Open desktop settings and toggle floating card layout off.
+      unawaitedNavigatorPush(tester, const SettingsView());
+      await tester.pumpAndSettle();
+      final settingsTopBar = find.byKey(
+        const ValueKey('settingsWorkspaceTopBar'),
+      );
+      final settingsCard = find
+          .descendant(
+            of: find.byType(SettingsView),
+            matching: find.byKey(const ValueKey('workspaceContentSurface')),
+          )
+          .first;
+      expect(settingsTopBar, findsOneWidget);
+      expect(
+        find.descendant(of: settingsTopBar, matching: find.text('Settings')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: settingsTopBar, matching: find.text('Appearance')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: settingsCard, matching: settingsTopBar),
+        findsNothing,
+      );
+
+      final toggle = find.byKey(const ValueKey('floatingCardLayoutSwitch'));
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+      expect(Get.find<SettingsService>().fields['floatingCardLayout'], isFalse);
+
+      // Docked layout: top bar moves inside the flush surface with no margins.
+      expect(
+        find.descendant(of: settingsCard, matching: settingsTopBar),
+        findsOneWidget,
+      );
+      final dockedSettingsMaterial = tester.widget<Material>(settingsCard);
+      expect(dockedSettingsMaterial.shape, isNull);
+      final dockedSettingsRect = tester.getRect(settingsCard);
+      expect(dockedSettingsRect.top, 0);
+      expect(dockedSettingsRect.right, 1240);
+      expect(dockedSettingsRect.bottom, 850);
+
+      // Returning to workspace reflects the docked layout cleanly in both modes.
+      Navigator.of(tester.element(find.byType(SettingsView))).pop();
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: workspaceCard, matching: workspaceTopBar),
+        findsOneWidget,
+      );
+      final dockedWorkspaceRect = tester.getRect(workspaceCard);
+      expect(dockedWorkspaceRect.top, 0);
+      expect(dockedWorkspaceRect.right, 1240);
+      expect(dockedWorkspaceRect.bottom, 850);
+
+      await tester.runAsync(
+        () => Get.find<SettingsService>().set('themeMode', 'dark'),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // Switching back on restores the external top bar and floating card.
+      await tester.runAsync(
+        () => Get.find<SettingsService>().set('floatingCardLayout', true),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: workspaceCard, matching: workspaceTopBar),
+        findsNothing,
+      );
+      expect(tester.widget<Material>(workspaceCard).shape, isNotNull);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   for (final size in [const Size(390, 844), const Size(1240, 850)]) {
     testWidgets(
@@ -358,8 +462,21 @@ void main() {
       await tester.tap(aboutMenu);
       await tester.pumpAndSettle();
       expect(find.byType(AboutView), findsOneWidget);
+      expect(find.text('Back to app'), findsOneWidget);
+      await tester.tap(find.text('Back to app'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsView), findsNothing);
+      expect(tester.takeException(), isNull);
 
-      await tester.tap(find.byTooltip('Back'));
+      // Re-open settings and verify tapping the leading back icon also pops.
+      unawaitedNavigatorPush(tester, const SettingsView(section: 'about'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('settingsBackButton')),
+          matching: find.byType(AppIcon),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.byType(SettingsView), findsNothing);
       expect(tester.takeException(), isNull);

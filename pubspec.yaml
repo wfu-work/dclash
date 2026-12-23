@@ -32,8 +32,6 @@ dependencies:
     path: plugins/proxy
   tray:
     path: plugins/tray
-  wifi_ssid:
-    path: plugins/wifi_ssid
   rust_api:
     path: plugins/rust_api
   setup:

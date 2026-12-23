@@ -2,6 +2,7 @@ import 'core_rpc.dart';
 
 /// A small, stable set of categories used in user-facing core errors.
 enum CoreErrorCategory {
+  portConflict,
   configuration,
   permission,
   process,
@@ -17,6 +18,7 @@ enum CoreErrorCategory {
 
 extension CoreErrorCategoryLabels on CoreErrorCategory {
   String get labelKey => switch (this) {
+    CoreErrorCategory.portConflict => 'coreErrorPortConflict',
     CoreErrorCategory.configuration => 'coreErrorConfiguration',
     CoreErrorCategory.permission => 'coreErrorPermission',
     CoreErrorCategory.process => 'coreErrorProcess',
@@ -34,6 +36,12 @@ extension CoreErrorCategoryLabels on CoreErrorCategory {
 CoreErrorCategory classifyCoreError(Object error) {
   final code = error is CoreException ? error.code.toLowerCase() : '';
   final text = '$code ${error.toString()}'.toLowerCase();
+  if (code == 'port_in_use' ||
+      text.contains('address already in use') ||
+      text.contains('only one usage of each socket address') ||
+      text.contains('already in use')) {
+    return CoreErrorCategory.portConflict;
+  }
   if (code == 'profile_required' || text.contains('profile')) {
     return CoreErrorCategory.profile;
   }
@@ -48,6 +56,7 @@ CoreErrorCategory classifyCoreError(Object error) {
   }
   if (code == 'approval_required' ||
       code == 'permission' ||
+      code == 'vpn_permission' ||
       code == 'access_denied' ||
       code == 'login_item' ||
       text.contains('permission') ||

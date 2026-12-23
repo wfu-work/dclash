@@ -1,28 +1,61 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:code_assets/code_assets.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter_rust_bridge_hooks/flutter_rust_bridge_hooks.dart';
 
+Map<String, Object?>? _readHookOverrides(File file) {
+  if (!file.existsSync()) return null;
+  final decoded = jsonDecode(file.readAsStringSync());
+  if (decoded is! Map) return null;
+  final scoped = decoded['rust_api'];
+  if (scoped is Map) {
+    return scoped.map((key, value) => MapEntry('$key', value));
+  }
+  return decoded.map((key, value) => MapEntry('$key', value));
+}
+
+Uri? _resolveOverrideUri(Object? raw) {
+  if (raw is! String || raw.trim().isEmpty) return null;
+  final parsed = Uri.tryParse(raw);
+  if (parsed != null && parsed.scheme == 'file') return parsed;
+  return Uri.file(raw);
+}
+
 void main(List<String> args) async {
   await build(args, (input, output) async {
-    if (input.userDefines['build_assets'] == false) {
-      stdout.writeln('Skipping the Rust build: user-define build_assets=false');
+    final repoRoot = p.normalize(
+      p.join(Directory.fromUri(input.packageRoot).path, '..', '..'),
+    );
+    final overrideFile = File(
+      p.join(repoRoot, '.dart_tool', 'dclash_hook_overrides.json'),
+    );
+    output.dependencies.add(overrideFile.uri);
+    final overrides = _readHookOverrides(overrideFile);
+    if (input.userDefines['build_assets'] == false ||
+        overrides?['build_assets'] == false) {
+      stdout.writeln('Skipping the Rust build: build_assets=false');
       return;
     }
     if (!input.config.buildCodeAssets) return;
     final staged = await _stageCrate(input, output);
     final originalDirectory = Directory.current;
     // Native hooks filter arbitrary environment variables, including
-    // CARGO_HOME. Use explicit user-defines so the cache tracks this choice.
-    final cargoHome = input.userDefines.path('cargo_home');
+    // CARGO_HOME. Use explicit user-defines or lock-managed hook overrides so
+    // the cache tracks this choice without rewriting pubspec.yaml.
+    final cargoHome =
+        _resolveOverrideUri(overrides?['cargo_home']) ??
+        input.userDefines.path('cargo_home');
     if (cargoHome != null) {
       final config = File(
         p.join(Directory.fromUri(cargoHome).path, 'config.toml'),
       );
       if (await config.exists()) output.dependencies.add(config.uri);
     }
-    final isolated = input.userDefines['cargo_isolated'] == true
+    final isolated =
+        (overrides?['cargo_isolated'] == true ||
+            input.userDefines['cargo_isolated'] == true)
         ? await Directory.systemTemp.createTemp('dclash-cargo-')
         : null;
     try {

@@ -11,6 +11,8 @@ import 'package:dclash_flutter/domains/clash_connection.dart';
 import 'package:dclash_flutter/domains/clash_profile.dart';
 import 'package:dclash_flutter/domains/core_status.dart';
 import 'package:dclash_flutter/domains/proxy_group.dart';
+import 'package:dclash_flutter/platform/core_error.dart';
+import 'package:dclash_flutter/platform/port_conflict.dart';
 import 'package:dclash_flutter/services/core_service.dart';
 import 'package:dclash_flutter/services/profile_service.dart';
 import 'package:dclash_flutter/services/settings_service.dart';
@@ -22,8 +24,29 @@ import 'package:get/get.dart';
 class _Core extends CoreService {
   _Core(super.profiles, super.settings) : super(preview: true);
   Completer<dynamic> response = Completer<dynamic>();
+  int startCalls = 0;
+  (String, int)? switchedPort;
   @override
   Future<dynamic> invoke(String method, [dynamic arguments]) => response.future;
+  @override
+  Future<void> start() async {
+    startCalls++;
+    portConflict.value = null;
+    error.value = null;
+    status.value = CoreStatus.running;
+  }
+
+  @override
+  Future<void> switchPortAndReconnect(
+    PortConflictInfo conflict,
+    int newPort,
+  ) async {
+    switchedPort = (conflict.settingKey, newPort);
+    await settings.set(conflict.settingKey, newPort);
+    portConflict.value = null;
+    error.value = null;
+    status.value = CoreStatus.running;
+  }
 }
 
 void main() {
@@ -347,4 +370,67 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'dashboard displays actionable port conflict card and supports one-click switch',
+    (tester) async {
+      core.status.value = CoreStatus.failed;
+      core.errorCategory.value = CoreErrorCategory.portConflict;
+      core.portConflict.value = const PortConflictInfo(
+        port: 7890,
+        settingKey: 'mixedPort',
+        processName: 'verge-mihomo',
+        processId: 4321,
+        suggestedPort: 7891,
+      );
+      core.error.value = PortConflictException.defaultMessage(
+        core.portConflict.value!,
+      );
+
+      for (final scenario in [
+        (width: 1200.0, scale: 1.0, locale: 'zh'),
+        (width: 390.0, scale: 1.5, locale: 'en'),
+      ]) {
+        await mount(
+          tester,
+          const DashboardView(),
+          width: scenario.width,
+          scale: scenario.scale,
+          locale: scenario.locale,
+          scroll: false,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('dashboardPortConflictPanel')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('verge-mihomo (PID 4321)'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('dashboardSwitchPortAction')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('dashboardCustomPortAction')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('dashboardRetryConnectAction')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      }
+
+      await tester.tap(find.byKey(const ValueKey('dashboardSwitchPortAction')));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+      expect(core.switchedPort, ('mixedPort', 7891));
+      expect(settings.fields['mixedPort'], 7891);
+      expect(core.status.value, CoreStatus.running);
+      expect(
+        find.byKey(const ValueKey('dashboardPortConflictPanel')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

@@ -22,12 +22,14 @@ import '../support/traffic_fixture.dart';
 class _Preferences implements SharedPreferences {
   String? stored;
   bool failNext = false;
+  int writes = 0;
 
   @override
   String? getString(String key) => stored;
 
   @override
   Future<bool> setString(String key, String value) async {
+    writes++;
     if (failNext) {
       failNext = false;
       return false;
@@ -312,6 +314,38 @@ void main() {
         expect(content, isNot(contains('q=key')));
       }
       expect(core.logs, before);
+    },
+  );
+
+  test(
+    'unrelated settings changes do not schedule timeline rewrites',
+    () async {
+      final preferences = _Preferences();
+      final tracked = NetworkTimelineService(
+        core,
+        settings,
+        health,
+        traffic,
+        preferences: preferences,
+        clock: () => now,
+      );
+      await tracked.initialize();
+      tracked.add(
+        kind: TimelineKind.core,
+        severity: TimelineSeverity.info,
+        titleKey: 'timelineCoreStatus',
+        occurredAt: now,
+      );
+      await tracked.flush();
+      final writesBefore = preferences.writes;
+      await settings.set('windowWidth', 1100);
+      await settings.set('proxySort', 'delay');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      // Flush any scheduled timer only if one was armed; check direct count
+      // after calling onClose would flush, so check before onClose and inspect
+      // via timer delay or direct write check.
+      expect(preferences.writes, writesBefore);
+      tracked.onClose();
     },
   );
 }

@@ -297,4 +297,44 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets(
+    'profiles add button matches themed header button height and opens menu',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(app(const ProxiesView()));
+      await tester.pumpAndSettle();
+      final proxyActionHeight = tester
+          .getSize(find.byKey(const ValueKey('proxyTestAllAction')))
+          .height;
+
+      await tester.pumpWidget(app(const ProfilesView()));
+      await tester.pumpAndSettle();
+      final addAction = find.byKey(const ValueKey('profileAddAction'));
+      expect(addAction, findsOneWidget);
+      expect(tester.getSize(addAction).height, proxyActionHeight);
+
+      await tester.tap(addAction);
+      await tester.pumpAndSettle();
+      expect(
+        find.widgetWithText(MenuItemButton, 'Import from URL'),
+        findsOneWidget,
+      );
+      expect(
+        find.widgetWithText(MenuItemButton, 'Import from file'),
+        findsOneWidget,
+      );
+      expect(
+        find.widgetWithText(MenuItemButton, 'Import from clipboard'),
+        findsOneWidget,
+      );
+      expect(
+        find.widgetWithText(MenuItemButton, 'Create configuration'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

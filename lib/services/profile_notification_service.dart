@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:get/get.dart';
 import 'package:local_notifier/local_notifier.dart';
 
-import '../app/widgets/app_message.dart';
 import 'profile_service.dart';
 import 'settings_service.dart';
 
@@ -14,12 +13,14 @@ class ProfileNotificationService extends GetxService {
     this.settings, {
     this.showWindow,
     this.deliver,
+    this.onInAppNotice,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
   final ProfileService profiles;
   final SettingsService settings;
   final Future<void> Function()? showWindow;
   final Future<void> Function(String, String)? deliver;
+  final void Function(String message)? onInAppNotice;
   final DateTime Function() _clock;
   final _lastNotified = <String, DateTime>{};
   final error = RxnString();
@@ -53,8 +54,7 @@ class ProfileNotificationService extends GetxService {
     final body = 'profileUpdateFailedBody'.trParams({
       'name': name.length > 80 ? '${name.substring(0, 79)}…' : name,
     });
-    final context = Get.context;
-    if (context != null && context.mounted) AppMessage.error(context, body);
+    onInAppNotice?.call(body);
     if (settings.fields['nativeNotifications'] == true &&
         (desktop || deliver != null)) {
       try {

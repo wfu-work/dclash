@@ -1,13 +1,10 @@
-import 'dart:convert';
-import 'dart:io';
-
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
+import '../../../configs/theme/app_theme.dart';
 import '../../../domains/clash_profile.dart';
-import '../../../storage/atomic_file.dart';
+import '../../../services/file_export_service.dart';
 import '../../widgets/app_widgets.dart';
 import 'profile_builder_view.dart';
 import 'profiles_controller.dart';
@@ -161,20 +158,14 @@ class ProfilesView extends GetView<ProfilesController> {
         }
       case 'export':
         final content = await controller.profiles.readContent(profile);
-        final bytes = Uint8List.fromList(utf8.encode(content));
-        final path = await FilePicker.platform.saveFile(
+        final exported = await const FileExportService().saveText(
           dialogTitle: 'profileAction_export'.tr,
-          fileName:
-              '${profile.name.replaceAll(RegExp(r'[\x00-\x1f\x7f<>:"/\\|?*]'), '_')}.yaml',
-          type: FileType.custom,
-          allowedExtensions: ['yaml'],
-          bytes: bytes,
+          fileName: '${FileExportService.sanitizeFileName(profile.name)}.yaml',
+          content: content,
+          extension: 'yaml',
         );
-        if (path != null) {
-          if (!path.startsWith('content:')) {
-            await writePrivateAtomic(File(path), bytes);
-          }
-          if (context.mounted) _message(context, 'featureExported'.tr);
+        if (exported && context.mounted) {
+          _message(context, 'featureExported'.tr);
         }
       case 'copy':
         final content = await controller.profiles.readContent(profile);
@@ -199,128 +190,177 @@ class ProfilesView extends GetView<ProfilesController> {
       AppMessage.success(context, text);
 
   @override
-  Widget build(BuildContext context) => AppPage(
-    title: 'featureProfiles'.tr,
-    subtitle: 'profileSubtitle'.tr,
-    scroll: false,
-    actions: [
-      Obx(
-        () => PopupMenuButton<String>(
-          enabled: !controller.busy.contains('import'),
-          tooltip: 'profileAdd'.tr,
-          onSelected: (value) => _import(context, value),
-          itemBuilder: (_) => [
-            PopupMenuItem(
-              value: 'url',
-              child: ListTile(
-                leading: const AppIcon(AppIcons.link),
-                title: Text('profileImportUrl'.tr),
-                contentPadding: EdgeInsets.zero,
-              ),
-            ),
-            PopupMenuItem(
-              value: 'file',
-              child: ListTile(
-                leading: const AppIcon(AppIcons.fileOpen),
-                title: Text('profileImportFile'.tr),
-                contentPadding: EdgeInsets.zero,
-              ),
-            ),
-            PopupMenuItem(
-              value: 'clipboard',
-              child: ListTile(
-                leading: const AppIcon(AppIcons.copy),
-                title: Text('profileImportClipboard'.tr),
-                contentPadding: EdgeInsets.zero,
-              ),
-            ),
-            PopupMenuItem(
-              value: 'custom',
-              child: ListTile(
-                leading: const AppIcon(AppIcons.edit),
-                title: Text('profileCreate'.tr),
-                contentPadding: EdgeInsets.zero,
-              ),
-            ),
-          ],
-          child: AppButton(
-            label: 'profileAdd'.tr,
-            icon: AppIcons.add,
-            busy: controller.busy.contains('import'),
-            interactive: false,
-          ),
-        ),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final border = BorderSide(color: colors.outlineVariant, width: .6);
+    final menuShadow = colors.brightness == Brightness.dark
+        ? Colors.black.withValues(alpha: .30)
+        : Colors.black.withValues(alpha: .10);
+    final menuItemStyle = ButtonStyle(
+      minimumSize: const WidgetStatePropertyAll(Size(0, 36)),
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       ),
-    ],
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        AppSearchField(
-          onChanged: (value) => controller.query.value = value,
-          hint: 'profileSearch'.tr,
-        ),
-        const SizedBox(height: 20),
-        Expanded(
-          child: Obx(() {
-            final profiles = controller.visibleProfiles;
-            if (profiles.isEmpty) {
-              return AppEmpty(
-                icon: AppIcons.layers,
-                title: controller.query.value.isNotEmpty
-                    ? 'featureNoResults'.tr
-                    : 'profileEmpty'.tr,
-                message: 'profileEmptyHint'.tr,
-                action: TextButton.icon(
-                  onPressed: () => _import(context, 'url'),
-                  icon: const AppIcon(AppIcons.addLink),
-                  label: Text('profileImportUrl'.tr),
+      alignment: AlignmentDirectional.centerStart,
+      shape: const WidgetStatePropertyAll(AppShapes.control),
+      textStyle: WidgetStatePropertyAll(theme.textTheme.bodyMedium),
+      foregroundColor: WidgetStatePropertyAll(colors.onSurface),
+      overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+      backgroundColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.hovered) ||
+                states.contains(WidgetState.focused)
+            ? colors.surfaceContainer
+            : Colors.transparent,
+      ),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+    return AppPage(
+      title: 'featureProfiles'.tr,
+      subtitle: 'profileSubtitle'.tr,
+      scroll: false,
+      actions: [
+        Obx(() {
+          final busy = controller.busy.contains('import');
+          return MenuAnchor(
+            alignmentOffset: const Offset(0, 4),
+            consumeOutsideTap: true,
+            style: MenuStyle(
+              backgroundColor: WidgetStatePropertyAll(
+                colors.surfaceContainerHigh,
+              ),
+              surfaceTintColor: const WidgetStatePropertyAll(
+                Colors.transparent,
+              ),
+              elevation: const WidgetStatePropertyAll(3),
+              shadowColor: WidgetStatePropertyAll(menuShadow),
+              shape: WidgetStatePropertyAll(
+                AppShapes.card.copyWith(side: border),
+              ),
+              padding: const WidgetStatePropertyAll(EdgeInsets.all(4)),
+            ),
+            menuChildren: [
+              MenuItemButton(
+                style: menuItemStyle,
+                leadingIcon: const AppIcon(AppIcons.link, size: 16),
+                onPressed: () => _import(context, 'url'),
+                child: Text('profileImportUrl'.tr),
+              ),
+              MenuItemButton(
+                style: menuItemStyle,
+                leadingIcon: const AppIcon(AppIcons.fileOpen, size: 16),
+                onPressed: () => _import(context, 'file'),
+                child: Text('profileImportFile'.tr),
+              ),
+              MenuItemButton(
+                style: menuItemStyle,
+                leadingIcon: const AppIcon(AppIcons.copy, size: 16),
+                onPressed: () => _import(context, 'clipboard'),
+                child: Text('profileImportClipboard'.tr),
+              ),
+              MenuItemButton(
+                style: menuItemStyle,
+                leadingIcon: const AppIcon(AppIcons.edit, size: 16),
+                onPressed: () => _import(context, 'custom'),
+                child: Text('profileCreate'.tr),
+              ),
+            ],
+            builder: (context, menuController, child) => Tooltip(
+              message: 'profileAdd'.tr,
+              child: FilledButton.icon(
+                key: const ValueKey('profileAddAction'),
+                onPressed: busy
+                    ? null
+                    : () => menuController.isOpen
+                          ? menuController.close()
+                          : menuController.open(),
+                icon: busy
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const AppIcon(AppIcons.add, size: 16),
+                label: Text(
+                  'profileAdd'.tr,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-              );
-            }
-            return LayoutBuilder(
-              builder: (context, constraints) {
-                Widget card(BuildContext context, int index) {
-                  final profile = profiles[index];
-                  return Obx(
-                    () => ProfileCard(
-                      profile: profile,
-                      active: controller.profiles.activeId.value == profile.id,
-                      busy:
-                          controller.busy.contains(profile.id) ||
-                          controller.profiles.updating.contains(profile.id),
-                      onActivate: () =>
-                          _run(context, () => controller.activate(profile)),
-                      onAction: (action) => _action(context, profile, action),
-                    ),
-                  );
-                }
+              ),
+            ),
+          );
+        }),
+      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppSearchField(
+            onChanged: (value) => controller.query.value = value,
+            hint: 'profileSearch'.tr,
+          ),
+          const SizedBox(height: 20),
+          Expanded(
+            child: Obx(() {
+              final profiles = controller.visibleProfiles;
+              if (profiles.isEmpty) {
+                return AppEmpty(
+                  icon: AppIcons.layers,
+                  title: controller.query.value.isNotEmpty
+                      ? 'featureNoResults'.tr
+                      : 'profileEmpty'.tr,
+                  message: 'profileEmptyHint'.tr,
+                  action: TextButton.icon(
+                    onPressed: () => _import(context, 'url'),
+                    icon: const AppIcon(AppIcons.addLink),
+                    label: Text('profileImportUrl'.tr),
+                  ),
+                );
+              }
+              return LayoutBuilder(
+                builder: (context, constraints) {
+                  Widget card(BuildContext context, int index) {
+                    final profile = profiles[index];
+                    return Obx(
+                      () => ProfileCard(
+                        profile: profile,
+                        active:
+                            controller.profiles.activeId.value == profile.id,
+                        busy:
+                            controller.busy.contains(profile.id) ||
+                            controller.profiles.updating.contains(profile.id),
+                        onActivate: () =>
+                            _run(context, () => controller.activate(profile)),
+                        onAction: (action) => _action(context, profile, action),
+                      ),
+                    );
+                  }
 
-                if (constraints.maxWidth < 600 ||
-                    MediaQuery.textScalerOf(context).scale(14) > 17.5) {
-                  return ListView.separated(
+                  if (constraints.maxWidth < 600 ||
+                      MediaQuery.textScalerOf(context).scale(14) > 17.5) {
+                    return ListView.separated(
+                      itemCount: profiles.length,
+                      itemBuilder: card,
+                      separatorBuilder: (_, _) => const SizedBox(height: 12),
+                    );
+                  }
+                  return GridView.builder(
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: (constraints.maxWidth / 360)
+                          .floor()
+                          .clamp(1, 4),
+                      mainAxisExtent: 300,
+                      crossAxisSpacing: 16,
+                      mainAxisSpacing: 16,
+                    ),
                     itemCount: profiles.length,
                     itemBuilder: card,
-                    separatorBuilder: (_, _) => const SizedBox(height: 12),
                   );
-                }
-                return GridView.builder(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: (constraints.maxWidth / 360).floor().clamp(
-                      1,
-                      4,
-                    ),
-                    mainAxisExtent: 300,
-                    crossAxisSpacing: 16,
-                    mainAxisSpacing: 16,
-                  ),
-                  itemCount: profiles.length,
-                  itemBuilder: card,
-                );
-              },
-            );
-          }),
-        ),
-      ],
-    ),
-  );
+                },
+              );
+            }),
+          ),
+        ],
+      ),
+    );
+  }
 }

@@ -27,7 +27,8 @@ class ProfileCard extends StatelessWidget {
     final fraction = profile.total > 0
         ? (used / profile.total).clamp(0.0, 1.0)
         : null;
-    final expired = profile.expiresAt?.isBefore(DateTime.now()) ?? false;
+    final expiresAt = profile.effectiveExpiresAt;
+    final expired = expiresAt?.isBefore(DateTime.now()) ?? false;
     final iconColor = active ? colors.primary : colors.onSurfaceVariant;
     final cardColor = colors.surfaceContainerHigh;
     return Material(
@@ -150,11 +151,9 @@ class ProfileCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  profile.expiresAt == null
+                  expiresAt == null
                       ? 'profileNoExpiry'.tr
-                      : 'profileExpires'.trParams({
-                          'date': _date(profile.expiresAt!),
-                        }),
+                      : 'profileExpires'.trParams({'date': _date(expiresAt)}),
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: expired ? colors.error : colors.onSurfaceVariant,
                   ),

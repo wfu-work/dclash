@@ -13,6 +13,7 @@ const _fallbackBackends = [LinuxProxyBackend.gnome, LinuxProxyBackend.kde];
 class LinuxProxy {
   final ProxyCommandRunner _commandRunner;
   final ProxyExecutableChecker _executableChecker;
+  _LinuxProxySnapshot? _saved;
 
   LinuxProxy({
     required ProxyCommandRunner commandRunner,
@@ -33,7 +34,8 @@ class LinuxProxy {
     if (selection == null) {
       return false;
     }
-    return _commandRunner.run(
+    _saved ??= await _captureSnapshot(selection, homeDir);
+    final succeeded = await _commandRunner.run(
       LinuxProxyCommands.buildStartForBackend(
         port: port,
         bypassDomain: bypassDomain,
@@ -42,6 +44,10 @@ class LinuxProxy {
         kdeConfigWriter: selection.executable,
       ),
     );
+    if (!succeeded && _saved != null) {
+      await stop(desktop: desktop, homeDir: homeDir);
+    }
+    return succeeded;
   }
 
   Future<bool> stop({
@@ -55,6 +61,18 @@ class LinuxProxy {
     if (selection == null) {
       return false;
     }
+    final snapshot = _saved;
+    if (snapshot != null && snapshot.backend == selection.backend) {
+      final restored = await _commandRunner.run(
+        snapshot.restoreCommands(
+          homeDir: homeDir,
+          kdeConfigWriter: selection.executable,
+        ),
+        continueOnError: true,
+      );
+      if (restored) _saved = null;
+      return restored;
+    }
     return _commandRunner.run(
       LinuxProxyCommands.buildStopForBackend(
         homeDir: homeDir,
@@ -63,6 +81,110 @@ class LinuxProxy {
       ),
       continueOnError: true,
     );
+  }
+
+  Future<_LinuxProxySnapshot?> _captureSnapshot(
+    _LinuxBackendSelection selection,
+    String homeDir,
+  ) async {
+    switch (selection.backend) {
+      case LinuxProxyBackend.gnome:
+      case LinuxProxyBackend.mate:
+        final schema = selection.backend == LinuxProxyBackend.gnome
+            ? 'org.gnome.system.proxy'
+            : 'org.mate.system.proxy';
+        return _snapshotGSettings(selection.backend, schema);
+      case LinuxProxyBackend.kde:
+        return _snapshotKde(homeDir);
+    }
+  }
+
+  Future<_GSettingsSnapshot?> _snapshotGSettings(
+    LinuxProxyBackend backend,
+    String schema,
+  ) async {
+    Future<String?> readKey(String subSchema, String key) async {
+      try {
+        final result = await _commandRunner.process('gsettings', [
+          'get',
+          subSchema,
+          key,
+        ]);
+        if (result.exitCode != 0) return null;
+        final text = result.stdout.toString().trim();
+        return text.isEmpty ? null : text;
+      } on ProcessException {
+        return null;
+      }
+    }
+
+    final modeRaw = await readKey(schema, 'mode');
+    final ignoreHostsRaw = await readKey(schema, 'ignore-hosts');
+    if (modeRaw == null || ignoreHostsRaw == null) return null;
+    final hosts = <_ProxyType, String>{};
+    final ports = <_ProxyType, String>{};
+    for (final type in _ProxyType.values) {
+      final host = await readKey('$schema.${type.name}', 'host');
+      final port = await readKey('$schema.${type.name}', 'port');
+      if (host == null || port == null) return null;
+      hosts[type] = host;
+      ports[type] = port;
+    }
+    return _GSettingsSnapshot(
+      backend: backend,
+      schema: schema,
+      mode: _stripGSettingsQuotes(modeRaw),
+      ignoreHosts: ignoreHostsRaw == '@as []' ? '[]' : ignoreHostsRaw,
+      hosts: {
+        for (final entry in hosts.entries)
+          entry.key: _stripGSettingsQuotes(entry.value),
+      },
+      ports: ports,
+    );
+  }
+
+  Future<_KdeSnapshot?> _snapshotKde(String homeDir) async {
+    final file = File(path.join(homeDir, '.config', 'kioslaverc'));
+    if (!await file.exists()) return null;
+    try {
+      final lines = await file.readAsLines();
+      var inProxySection = false;
+      final values = <String, String>{};
+      for (final raw in lines) {
+        final line = raw.trim();
+        if (line.isEmpty || line.startsWith('#') || line.startsWith(';')) {
+          continue;
+        }
+        if (line.startsWith('[') && line.endsWith(']')) {
+          inProxySection = line == '[Proxy Settings]';
+          continue;
+        }
+        if (!inProxySection) continue;
+        final eq = line.indexOf('=');
+        if (eq <= 0) continue;
+        final key = line.substring(0, eq).trim();
+        final value = line.substring(eq + 1).trim();
+        if (const {
+          'ProxyType',
+          'NoProxyFor',
+          'httpProxy',
+          'httpsProxy',
+          'socksProxy',
+        }.contains(key)) {
+          values[key] = value;
+        }
+      }
+      return _KdeSnapshot(values);
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  static String _stripGSettingsQuotes(String value) {
+    if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
+      return value.substring(1, value.length - 1);
+    }
+    return value;
   }
 
   Future<_LinuxBackendSelection?> _resolveBackend(String? desktop) async {
@@ -393,4 +515,100 @@ class _LinuxBackendSelection {
   final String executable;
 
   const _LinuxBackendSelection(this.backend, this.executable);
+}
+
+sealed class _LinuxProxySnapshot {
+  const _LinuxProxySnapshot(this.backend);
+  final LinuxProxyBackend backend;
+
+  List<ProxyCommand> restoreCommands({
+    required String homeDir,
+    required String kdeConfigWriter,
+  });
+}
+
+class _GSettingsSnapshot extends _LinuxProxySnapshot {
+  const _GSettingsSnapshot({
+    required LinuxProxyBackend backend,
+    required this.schema,
+    required this.mode,
+    required this.ignoreHosts,
+    required this.hosts,
+    required this.ports,
+  }) : super(backend);
+
+  final String schema;
+  final String mode;
+  final String ignoreHosts;
+  final Map<_ProxyType, String> hosts;
+  final Map<_ProxyType, String> ports;
+
+  @override
+  List<ProxyCommand> restoreCommands({
+    required String homeDir,
+    required String kdeConfigWriter,
+  }) => [
+    ProxyCommand('gsettings', ['set', schema, 'ignore-hosts', ignoreHosts]),
+    for (final type in _ProxyType.values) ...[
+      ProxyCommand('gsettings', [
+        'set',
+        '$schema.${type.name}',
+        'host',
+        hosts[type] ?? '',
+      ]),
+      ProxyCommand('gsettings', [
+        'set',
+        '$schema.${type.name}',
+        'port',
+        ports[type] ?? '0',
+      ]),
+    ],
+    ProxyCommand('gsettings', ['set', schema, 'mode', mode]),
+  ];
+}
+
+class _KdeSnapshot extends _LinuxProxySnapshot {
+  const _KdeSnapshot(this.values) : super(LinuxProxyBackend.kde);
+
+  final Map<String, String> values;
+
+  static const _keys = [
+    'NoProxyFor',
+    'httpProxy',
+    'httpsProxy',
+    'socksProxy',
+    'ProxyType',
+  ];
+
+  @override
+  List<ProxyCommand> restoreCommands({
+    required String homeDir,
+    required String kdeConfigWriter,
+  }) {
+    final configFile = path.join(homeDir, '.config', 'kioslaverc');
+    return [
+      for (final key in _keys)
+        if (values.containsKey(key))
+          ProxyCommand(kdeConfigWriter, [
+            '--file',
+            configFile,
+            '--group',
+            'Proxy Settings',
+            '--key',
+            key,
+            values[key]!,
+          ])
+        else
+          ProxyCommand(kdeConfigWriter, [
+            '--file',
+            configFile,
+            '--group',
+            'Proxy Settings',
+            '--key',
+            key,
+            '--delete',
+          ]),
+      LinuxProxyCommands._kdeReparseConfiguration,
+    ];
+  }
 }

@@ -67,6 +67,41 @@ pub fn same_sid(left: &str, right: &str) -> bool {
     left.eq_ignore_ascii_case(right)
 }
 
+/// File/directory access bits that let a trustee replace, delete, or change
+/// permissions on a privileged service binary or its parent directory.
+pub const WINDOWS_WRITE_ACCESS_MASK: u32 = 0x500D_0156;
+pub const WINDOWS_ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+pub const WINDOWS_INHERIT_ONLY_ACE_FLAG: u8 = 0x08;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowsAceEntry {
+    pub ace_type: u8,
+    pub ace_flags: u8,
+    pub mask: u32,
+    pub sid: String,
+}
+
+/// SIDs that already hold standing administrative/SYSTEM control on Windows.
+pub fn is_privileged_write_sid(sid: &str) -> bool {
+    same_sid(sid, "S-1-5-18") // LocalSystem
+        || same_sid(sid, "S-1-5-32-544") // BUILTIN\Administrators
+        || same_sid(
+            sid,
+            "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+        ) // TrustedInstaller
+}
+
+/// Returns true when any effective allow ACE grants write/delete/ACL-mutation
+/// rights to a non-administrative account.
+pub fn dacl_allows_unprivileged_write(aces: &[WindowsAceEntry]) -> bool {
+    aces.iter().any(|ace| {
+        ace.ace_type == WINDOWS_ACCESS_ALLOWED_ACE_TYPE
+            && (ace.ace_flags & WINDOWS_INHERIT_ONLY_ACE_FLAG) == 0
+            && (ace.mask & WINDOWS_WRITE_ACCESS_MASK) != 0
+            && !is_privileged_write_sid(&ace.sid)
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TcpConnection {
     pub local: SocketAddrV4,
@@ -227,5 +262,57 @@ mod tests {
         assert_eq!(client_pid(&helper_end_only, client, server), None);
         assert_eq!(client_pid(&unowned, client, server), None);
         assert_eq!(client_pid(&[], client, server), None);
+    }
+
+    #[test]
+    fn windows_dacl_accepts_admin_system_write_and_user_read_only() {
+        let aces = [
+            WindowsAceEntry {
+                ace_type: WINDOWS_ACCESS_ALLOWED_ACE_TYPE,
+                ace_flags: 0,
+                mask: 0x1000_0000, // GENERIC_ALL
+                sid: "S-1-5-18".into(),
+            },
+            WindowsAceEntry {
+                ace_type: WINDOWS_ACCESS_ALLOWED_ACE_TYPE,
+                ace_flags: 0,
+                mask: 0x1000_0000,
+                sid: "S-1-5-32-544".into(),
+            },
+            WindowsAceEntry {
+                ace_type: WINDOWS_ACCESS_ALLOWED_ACE_TYPE,
+                ace_flags: 0,
+                mask: 0x0012_00A9, // FILE_GENERIC_READ | FILE_GENERIC_EXECUTE
+                sid: "S-1-5-32-545".into(), // BUILTIN\Users
+            },
+            WindowsAceEntry {
+                ace_type: WINDOWS_ACCESS_ALLOWED_ACE_TYPE,
+                ace_flags: WINDOWS_INHERIT_ONLY_ACE_FLAG,
+                mask: 0x1000_0000,
+                sid: "S-1-3-0".into(), // CREATOR OWNER (inherit-only)
+            },
+        ];
+        assert!(!dacl_allows_unprivileged_write(&aces));
+    }
+
+    #[test]
+    fn windows_dacl_rejects_unprivileged_write_or_acl_mutation() {
+        for (sid, mask) in [
+            ("S-1-5-32-545", 0x0000_0002), // Users + FILE_WRITE_DATA
+            ("S-1-5-11", 0x0001_0000),     // Authenticated Users + DELETE
+            ("S-1-1-0", 0x0004_0000),      // Everyone + WRITE_DAC
+            (SID, 0x4000_0000),            // Owner standard account + GENERIC_WRITE
+        ] {
+            let aces = [WindowsAceEntry {
+                ace_type: WINDOWS_ACCESS_ALLOWED_ACE_TYPE,
+                ace_flags: 0,
+                mask,
+                sid: sid.into(),
+            }];
+            assert!(
+                dacl_allows_unprivileged_write(&aces),
+                "expected {sid} with mask {mask:#x} to be rejected"
+            );
+        }
     }
 }

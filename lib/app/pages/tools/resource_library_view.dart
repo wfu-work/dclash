@@ -22,8 +22,9 @@ class ResourceLibraryView extends GetView<ResourceLibraryController> {
             label: Text('resourceAdd'.tr),
           ),
         ],
-        child: Obx(
-          () => Column(
+        child: Obx(() {
+          final items = controller.visibleItems;
+          return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               AppSearchField(
@@ -33,7 +34,7 @@ class ResourceLibraryView extends GetView<ResourceLibraryController> {
               const SizedBox(height: 12),
               _KindFilters(controller: controller),
               const SizedBox(height: 16),
-              if (controller.visibleItems.isEmpty)
+              if (items.isEmpty)
                 AppEmpty(
                   icon: AppIcons.layers,
                   title:
@@ -57,31 +58,23 @@ class ResourceLibraryView extends GetView<ResourceLibraryController> {
                   padding: EdgeInsets.zero,
                   child: Column(
                     children: [
-                      for (
-                        var index = 0;
-                        index < controller.visibleItems.length;
-                        index++
-                      ) ...[
+                      for (var index = 0; index < items.length; index++) ...[
                         _ResourceRow(
-                          item: controller.visibleItems[index],
-                          onEdit: () =>
-                              _edit(context, controller.visibleItems[index]),
-                          onRefresh: () =>
-                              _refresh(context, controller.visibleItems[index]),
-                          onToggle: () =>
-                              _toggle(context, controller.visibleItems[index]),
-                          onRemove: () =>
-                              _remove(context, controller.visibleItems[index]),
+                          item: items[index],
+                          onEdit: () => _edit(context, items[index]),
+                          onRefresh: () => _refresh(context, items[index]),
+                          onToggle: () => _toggle(context, items[index]),
+                          onRemove: () => _remove(context, items[index]),
                         ),
-                        if (index + 1 < controller.visibleItems.length)
+                        if (index + 1 < items.length)
                           const Divider(height: 1, indent: 68),
                       ],
                     ],
                   ),
                 ),
             ],
-          ),
-        ),
+          );
+        }),
       ),
     ),
   );

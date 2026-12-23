@@ -96,20 +96,35 @@ public class TrayPlugin: NSObject, FlutterPlugin {
     }
 
     private func makeImage(_ icon: [String: Any]) -> NSImage? {
-        let size = icon["size"] as? Int ?? 18
-        let pointSize = NSSize(width: size, height: size)
-        let image = NSImage(size: pointSize)
+        let targetHeight = CGFloat(icon["size"] as? Int ?? 18)
+        guard targetHeight > 0 else {
+            return nil
+        }
+
+        var bitmaps: [NSBitmapImageRep] = []
         for rep in icon["reps"] as? [[String: Any]] ?? [] {
             guard let encoded = rep["bytes"] as? String,
                   let data = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters),
-                  let bitmap = NSBitmapImageRep(data: data) else {
+                  let bitmap = NSBitmapImageRep(data: data),
+                  bitmap.pixelsWide > 0,
+                  bitmap.pixelsHigh > 0 else {
                 continue
             }
+            bitmaps.append(bitmap)
+        }
+        guard let reference = bitmaps.max(by: { $0.pixelsHigh < $1.pixelsHigh }) else {
+            return nil
+        }
+
+        let aspectRatio = CGFloat(reference.pixelsWide) / CGFloat(reference.pixelsHigh)
+        let pointSize = NSSize(
+            width: max(1, (targetHeight * aspectRatio).rounded()),
+            height: targetHeight
+        )
+        let image = NSImage(size: pointSize)
+        for bitmap in bitmaps {
             bitmap.size = pointSize
             image.addRepresentation(bitmap)
-        }
-        guard !image.representations.isEmpty else {
-            return nil
         }
         image.isTemplate = icon["isTemplate"] as? Bool ?? false
         return image

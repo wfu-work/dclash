@@ -83,6 +83,13 @@ class ConfigBuilder {
       ...?config['profile'] as Map<String, dynamic>?,
       'store-selected': true,
     };
+    // Strip untrusted profile/script NTP clock mutation before applying the
+    // user's explicit managed NTP override.
+    if (config['ntp'] is Map) {
+      final ntp = Map<String, dynamic>.from(config['ntp'] as Map);
+      ntp.remove('write-to-system');
+      config['ntp'] = ntp;
+    }
     for (final entry in {
       'dns': 'dnsOverride',
       'tun': 'tunOverride',
@@ -146,9 +153,13 @@ class ConfigBuilder {
       'external-controller-tls',
       'external-controller-unix',
       'external-controller-pipe',
+      'external-controller-cors',
+      'external-doh-server',
       'external-ui',
       'external-ui-url',
       'external-ui-name',
+      'listeners',
+      'tls',
       'secret',
     ]) {
       config.remove(key);

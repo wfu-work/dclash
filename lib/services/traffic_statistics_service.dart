@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -8,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../domains/clash_connection.dart';
 import '../domains/traffic_statistics.dart';
+import '../storage/local_json_store.dart';
 import 'core_service.dart';
 
 class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
@@ -15,6 +17,8 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
     this.core, {
     this.memoryOnly = false,
     this.preferences,
+    this.directory,
+    this.store,
     DateTime Function()? clock,
     this.saveInterval = const Duration(seconds: 5),
     this.maxKeysPerDay = 500,
@@ -24,6 +28,7 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
        _clock = clock ?? DateTime.now;
 
   static const storageKey = 'cloudrift.traffic-statistics.v1';
+  static const storageFilename = 'traffic_statistics.v1.json';
   static const retentionDays = 30;
   // Labels cannot collide with native names, which have NULs stripped.
   static const unknown = '\u0000unknown';
@@ -31,6 +36,8 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
   final CoreService core;
   final bool memoryOnly;
   final SharedPreferences? preferences;
+  final Directory? directory;
+  final LocalJsonStore? store;
   final DateTime Function() _clock;
   final Duration saveInterval;
   final int maxKeysPerDay, maxTrackedConnections;
@@ -39,7 +46,7 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
   final _days = <String, _DayUsage>{};
   final _tracked = <String, _TrackedConnection>{};
   final _workers = <Worker>[];
-  SharedPreferences? _preferences;
+  LocalJsonStore? _store;
   Future<void> _writes = Future.value();
   Timer? _saveTimer, _dateTimer;
   int? _session;
@@ -48,6 +55,7 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
   bool _initialized = false, _closed = false;
   int _savedRevision = 0;
   bool _seedAfterOptOut = false;
+  int? _cachedStoredBytes;
 
   DateTime get today {
     final now = _clock().toLocal();
@@ -57,9 +65,16 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
   Future<void> initialize() async {
     if (_initialized) return;
     _initialized = true;
+    _store = resolveLocalJsonStore(
+      memoryOnly: memoryOnly,
+      filename: storageFilename,
+      legacyKey: storageKey,
+      directory: directory,
+      preferences: preferences,
+      store: store,
+    );
     if (!memoryOnly) {
-      _preferences = preferences ?? await SharedPreferences.getInstance();
-      _restore(_preferences!.getString(storageKey));
+      _restore(await _store!.read());
     }
     if (_prune()) _changed();
     final previous = core.trafficUpdate.value;
@@ -297,6 +312,7 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
   }
 
   void _changed() {
+    _cachedStoredBytes = null;
     revision.value++;
     if (!_closed && _saveTimer == null) {
       _saveTimer = Timer(saveInterval, () {
@@ -324,6 +340,7 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
           // Skip a damaged day without losing the remaining history.
         }
       }
+      _cachedStoredBytes = null;
     } on FormatException {
       // A malformed payload must not prevent startup.
     }
@@ -337,19 +354,16 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
       if (_savedRevision == revision.value) return;
       final savingRevision = revision.value;
       try {
+        final encoded = jsonEncode({
+          'version': 1,
+          'days': {
+            for (final entry in _days.entries) entry.key: entry.value.toMap(),
+          },
+        });
         if (!memoryOnly) {
-          final saved = await _preferences!.setString(
-            storageKey,
-            jsonEncode({
-              'version': 1,
-              'days': {
-                for (final entry in _days.entries)
-                  entry.key: entry.value.toMap(),
-              },
-            }),
-          );
-          if (!saved) throw StateError('Could not save traffic statistics');
+          await _store!.write(encoded);
         }
+        _cachedStoredBytes = utf8.encode(encoded).length;
         _savedRevision = savingRevision;
         saveError.value = false;
       } on Object {
@@ -361,7 +375,7 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
     return write;
   }
 
-  int get storedBytes => utf8
+  int get storedBytes => _cachedStoredBytes ??= utf8
       .encode(
         jsonEncode({
           'version': 1,

@@ -117,7 +117,7 @@ class _SettingsViewState extends State<SettingsView> {
       body: Row(
         children: [
           SizedBox(
-            width: 236,
+            width: 216,
             child: SafeArea(
               top: true,
               bottom: false,
@@ -129,10 +129,24 @@ class _SettingsViewState extends State<SettingsView> {
             ),
           ),
           Expanded(
-            child: AppWorkspaceSurface(
-              desktop: true,
-              child: _content(context, _selected, embedded: true),
-            ),
+            child: Obx(() {
+              final floating =
+                  dependencies.settings.fields['floatingCardLayout'] != false;
+              return AppWorkspaceSurface(
+                desktop: true,
+                floating: floating,
+                topBar: AppWorkspaceTopBar(
+                  key: const ValueKey('settingsWorkspaceTopBar'),
+                  icon: _selected.icon,
+                  items: ['settings'.tr, _selected.titleKey.tr],
+                  floating: floating,
+                ),
+                child: AppContentTransition(
+                  transitionKey: _selected,
+                  child: _content(context, _selected, embedded: true),
+                ),
+              );
+            }),
           ),
         ],
       ),
@@ -227,11 +241,13 @@ class _SettingsViewState extends State<SettingsView> {
       children: [
         _switch(context, 'tunEnabled', title: 'tun'),
         _switch(context, 'ipv6'),
-        _choice(context, 'stack', [
-          'mixed',
-          'system',
-          'gvisor',
-        ], title: 'tunStack'),
+        _choice(
+          context,
+          'stack',
+          ['mixed', 'system', 'gvisor'],
+          title: 'tunStack',
+          labelKey: (value) => 'tunStack_$value',
+        ),
         _yaml(
           context,
           'dns',
@@ -387,13 +403,17 @@ class _SettingsViewState extends State<SettingsView> {
     String key,
     List<String> options, {
     String? title,
+    String Function(String value)? labelKey,
   }) => AppSettingsRow(
     title: (title ?? key).tr,
     trailing: AppDropdown<String>(
       value: controller.settings.fields[key] as String,
       items: [
         for (final value in options)
-          DropdownMenuItem(value: value, child: Text(value.tr)),
+          DropdownMenuItem(
+            value: value,
+            child: Text((labelKey?.call(value) ?? value).tr),
+          ),
       ],
       onChanged: (value) {
         if (value != null) _run(context, () => controller.set(key, value));

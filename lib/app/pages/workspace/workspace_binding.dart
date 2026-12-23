@@ -22,7 +22,7 @@ class WorkspaceBinding extends Bindings {
     final dependencies = services ?? appServicesFromGetX();
     final profiles = ProfilesDependencies.fromAppServices(dependencies);
     final proxies = ProxiesDependencies.fromAppServices(dependencies);
-    Get.lazyPut(() => WorkspaceController(services));
+    Get.lazyPut(() => WorkspaceController(dependencies));
     Get.lazyPut(
       () => DashboardController(
         dependencies.core,

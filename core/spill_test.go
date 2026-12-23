@@ -26,7 +26,7 @@ func withSpillHome(t *testing.T, threshold int) string {
 
 func getConfigCall(t *testing.T, id string) *MethodCall {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "profile.yaml")
+	path := filepath.Join(constant.Path.HomeDir(), "profile.yaml")
 	if err := os.WriteFile(path, []byte("mode: rule\nrules:\n  - MATCH,DIRECT\n"), 0o600); err != nil {
 		t.Fatalf("write profile: %v", err)
 	}
@@ -64,9 +64,13 @@ func TestHandleMethodCallSpillsALargeResultToAFile(t *testing.T) {
 		t.Errorf("spilled response = %+v, want the full answer to call 7", spilled)
 	}
 	if runtime.GOOS != "windows" {
+		dirInfo, _ := os.Stat(filepath.Join(home, spilledResponseDirName))
+		if dirInfo.Mode().Perm() != 0o700 {
+			t.Errorf("dir mode = %v, want 0700 private spill directory", dirInfo.Mode().Perm())
+		}
 		info, _ := os.Stat(envelope.File)
-		if info.Mode().Perm() != 0o644 {
-			t.Errorf("mode = %v, want the host to be able to read it", info.Mode().Perm())
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("mode = %v, want 0600 private spilled response", info.Mode().Perm())
 		}
 	}
 }

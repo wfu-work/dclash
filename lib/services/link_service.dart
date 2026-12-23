@@ -3,12 +3,16 @@ import 'dart:async';
 import 'package:app_links/app_links.dart';
 import 'package:get/get.dart';
 
-import '../app/widgets/app_widgets.dart';
 import 'profile_service.dart';
 
+typedef LinkConfirmHandler =
+    Future<bool?> Function({required String title, required String message});
+
 class LinkService extends GetxService {
-  LinkService(this.profiles);
+  LinkService(this.profiles, {this.onError, this.confirmImport});
   final ProfileService profiles;
+  final void Function(Object error)? onError;
+  final LinkConfirmHandler? confirmImport;
   final _links = AppLinks();
   StreamSubscription<Uri>? _subscription;
   bool _handling = false;
@@ -18,10 +22,7 @@ class LinkService extends GetxService {
     super.onReady();
     _subscription = _links.uriLinkStream.listen(
       (uri) => unawaited(_handle(uri)),
-      onError: (Object error) {
-        final context = Get.context;
-        if (context != null && context.mounted) showAppError(context, error);
-      },
+      onError: (Object error) => onError?.call(error),
     );
     unawaited(_initial());
   }
@@ -31,8 +32,7 @@ class LinkService extends GetxService {
       final uri = await _links.getInitialLink();
       if (uri != null) await _handle(uri);
     } on Object catch (error) {
-      final context = Get.context;
-      if (context != null && context.mounted) showAppError(context, error);
+      onError?.call(error);
     }
   }
 
@@ -47,17 +47,16 @@ class LinkService extends GetxService {
         ].contains(uri.scheme)) {
       return;
     }
-    final context = Get.context;
-    if (context == null) return;
+    final confirm = confirmImport;
+    if (confirm == null) return;
     _handling = true;
     try {
-      final confirmed = await AppDialogs.confirm(
-        context,
+      final confirmed = await confirm(
         title: 'import'.tr,
         message:
             '${'profiles'.tr}: ${Uri.tryParse(uri.queryParameters['url'] ?? '')?.host ?? uri.host}',
       );
-      if (confirmed) {
+      if (confirmed == true) {
         final url = uri.queryParameters['url'];
         if (uri.host != 'install-config' || url == null) {
           throw const FormatException('Unsupported profile import link.');
@@ -65,7 +64,7 @@ class LinkService extends GetxService {
         await profiles.importUrl(url, name: uri.queryParameters['name']);
       }
     } on Object catch (error) {
-      if (context.mounted) showAppError(context, error);
+      onError?.call(error);
     } finally {
       _handling = false;
     }

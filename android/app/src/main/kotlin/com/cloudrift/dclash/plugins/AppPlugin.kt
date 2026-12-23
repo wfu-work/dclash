@@ -173,10 +173,6 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                 gson.toJson(packageResolver.installedPackages)
             }
 
-            "getChinaPackageNames" -> reply(result) {
-                gson.toJson(packageResolver.getChinaPackageNames())
-            }
-
             "isInstalledAppsPermissionGranted" -> reply(result) {
                 packageResolver.hasInstalledAppsPermission()
             }

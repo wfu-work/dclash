@@ -7,7 +7,6 @@ import 'package:proxy/proxy.dart';
 import 'package:tray/tray.dart';
 import 'package:window/window.dart';
 
-import '../app/widgets/app_message.dart';
 import '../domains/clash_connection.dart';
 import '../domains/core_status.dart';
 import '../platform/core_rpc.dart';
@@ -52,11 +51,13 @@ class DesktopIntegrationService extends GetxService with WindowListener {
     this.settings, {
     this.preview = false,
     this.beforeExit,
+    this.onError,
   });
   final CoreService core;
   final SettingsService settings;
   final bool preview;
   final Future<void> Function()? beforeExit;
+  final void Function(Object error)? onError;
   final _window = DesktopWindow.instance;
   StreamSubscription<TrayEvent>? _traySubscription;
   StreamSubscription<ProcessSignal>? _signalSubscription;
@@ -119,7 +120,6 @@ class DesktopIntegrationService extends GetxService with WindowListener {
       _worker = everAll([
         core.status,
         core.groups,
-        core.delays,
         settings.fields,
       ], (_) => _requestTrayUpdate());
     } on Object catch (error) {
@@ -226,9 +226,11 @@ class DesktopIntegrationService extends GetxService with WindowListener {
         icon: TrayIcon.asset(
           Platform.isWindows
               ? 'assets/brand/tray.ico'
+              : Platform.isMacOS
+              ? 'assets/brand/tray_template.png'
               : 'assets/brand/tray.png',
           isTemplate: Platform.isMacOS,
-          size: 20,
+          size: Platform.isMacOS ? 17 : 20,
         ),
         toolTip: 'dclash · ${DesktopTrayText.label(core.status.value.name)}',
         menu: [
@@ -358,10 +360,7 @@ class DesktopIntegrationService extends GetxService with WindowListener {
     if (core.logs.length > 1000) {
       core.logs.removeRange(0, core.logs.length - 1000);
     }
-    final context = Get.context;
-    if (context != null && context.mounted) {
-      AppMessage.error(context, error);
-    }
+    onError?.call(error);
   }
 
   Future<void> _setMinimizeToTray() async {

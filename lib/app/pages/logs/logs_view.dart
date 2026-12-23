@@ -1,11 +1,8 @@
-import 'dart:convert';
-import 'dart:io';
-
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
+import '../../../services/file_export_service.dart';
 import '../../widgets/app_widgets.dart';
 import 'log_tile.dart';
 import 'logs_controller.dart';
@@ -31,18 +28,14 @@ class LogsView extends GetView<LogsController> {
         }
       });
   Future<void> _export(BuildContext context) => _run(context, () async {
-    final content = controller.exportText;
-    final path = await FilePicker.platform.saveFile(
+    final exported = await const FileExportService().saveText(
       dialogTitle: 'logsExport'.tr,
       fileName:
           'dclash-${DateTime.now().toIso8601String().split('T').first}.log',
-      bytes: Uint8List.fromList(utf8.encode(content)),
+      content: controller.exportText,
     );
-    if (path != null) {
-      await File(path).writeAsString(content);
-      if (context.mounted) {
-        AppMessage.success(context, 'featureExported'.tr);
-      }
+    if (exported && context.mounted) {
+      AppMessage.success(context, 'featureExported'.tr);
     }
   });
   @override

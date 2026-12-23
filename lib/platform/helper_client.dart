@@ -6,16 +6,28 @@ import 'package:path/path.dart' as p;
 import 'core_rpc.dart';
 
 class HelperClient {
+  static const linuxSocketPath = '/run/dclash/helper.sock';
+  static const macosSocketPath = '/var/run/dclash/helper.sock';
+
+  static String get _unixSocketPath =>
+      Platform.isMacOS ? macosSocketPath : linuxSocketPath;
+
+  static bool get _usesUnixSocket => Platform.isLinux || Platform.isMacOS;
+
+  /// Returns whether the privileged LaunchDaemon helper socket is present on
+  /// macOS so TUN mode can avoid interactive `osascript` prompts.
+  static bool get isInstalledOnMacOS =>
+      Platform.isMacOS &&
+      FileSystemEntity.typeSync(macosSocketPath, followLinks: false) !=
+          FileSystemEntityType.notFound;
+
   HelperClient(this.directory) {
     _http.findProxy = (_) => 'DIRECT';
     _http.connectionTimeout = const Duration(seconds: 5);
-    if (Platform.isLinux) {
+    if (_usesUnixSocket) {
       _http.connectionFactory = (uri, proxyHost, proxyPort) =>
           Socket.startConnect(
-            InternetAddress(
-              '/run/dclash/helper.sock',
-              type: InternetAddressType.unix,
-            ),
+            InternetAddress(_unixSocketPath, type: InternetAddressType.unix),
             0,
           );
     }
@@ -105,7 +117,7 @@ class HelperClient {
   }) async {
     try {
       final uri = Uri.http(
-        Platform.isLinux ? 'DClashHelperService' : '127.0.0.1:$_port',
+        _usesUnixSocket ? 'DClashHelperService' : '127.0.0.1:$_port',
         path,
         query,
       );
@@ -146,14 +158,18 @@ class HelperClient {
   }
 
   void close() => _http.close(force: true);
+
+  static String _shellQuote(String text) =>
+      "'${text.replaceAll("'", "'\\''")}'";
+
   static Future<void> manage(
     String directory, {
     required bool uninstall,
   }) async {
-    if (!Platform.isLinux && !Platform.isWindows) {
+    if (!Platform.isLinux && !Platform.isWindows && !Platform.isMacOS) {
       throw const CoreException(
         'unsupported',
-        'A privileged helper is available on Linux and Windows',
+        'A privileged helper is available on macOS, Linux, and Windows',
       );
     }
     final executable = p.join(
@@ -170,6 +186,18 @@ class HelperClient {
     final ProcessResult result;
     if (Platform.isLinux) {
       result = await Process.run('pkexec', [executable, command]);
+    } else if (Platform.isMacOS) {
+      final uidResult = await Process.run('/usr/bin/id', ['-u']);
+      final uid = uidResult.exitCode == 0
+          ? uidResult.stdout.toString().trim()
+          : '';
+      final shellCommand = uninstall
+          ? '${_shellQuote(executable)} uninstall'
+          : '${_shellQuote(executable)} install --owner-uid ${_shellQuote(uid)}';
+      result = await Process.run('/usr/bin/osascript', [
+        '-e',
+        'do shell script ${jsonEncode(shellCommand)} with administrator privileges',
+      ]);
     } else {
       final quotedPath = "'${executable.replaceAll("'", "''")}'";
       // Installation uses this PID only to resolve the account SID. The

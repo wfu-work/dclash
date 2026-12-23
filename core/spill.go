@@ -24,7 +24,10 @@ func spilledResponseDir() string {
 // elevated Core just made would refuse until the debounced reclaim.
 func makeSpilledResponseDir() (string, error) {
 	dir := spilledResponseDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
 		return "", err
 	}
 	reclaimDirOwnership(dir)
@@ -58,11 +61,13 @@ func writeSpilledResponse(data []byte) (path string, err error) {
 			_ = os.Remove(path)
 		}
 	}()
-	// An elevated Core still answers a host running as the app user.
-	if err := file.Chmod(0o644); err != nil {
+	// Keep spilled responses private (0600) and transfer ownership immediately
+	// to the app home directory's non-root owner when Core runs elevated.
+	if err := file.Chmod(0o600); err != nil {
 		_ = file.Close()
 		return "", err
 	}
+	reclaimFileOwnership(file)
 	if _, err := file.Write(data); err != nil {
 		_ = file.Close()
 		return "", err

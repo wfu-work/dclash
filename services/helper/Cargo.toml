@@ -30,7 +30,7 @@ windows-sys = { version = "0.52.0", features = [
     "Win32_System_Threading",
 ] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc = "0.2"
 tokio-stream = { version = "0.1", default-features = false }
 

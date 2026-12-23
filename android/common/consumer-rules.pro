@@ -1,0 +1,1 @@
+-keep enum com.cloudrift.dclash.common.** { *; }

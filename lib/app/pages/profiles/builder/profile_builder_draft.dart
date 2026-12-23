@@ -1,8 +1,7 @@
-import 'dart:convert';
-
 import 'package:yaml/yaml.dart';
 
 import '../../../../domains/resource_item.dart';
+import '../../../../domains/yaml_draft.dart';
 import '../../../../utils/yaml_config.dart';
 
 enum BuilderSection { proxies, groups, proxyProviders, ruleProviders, rules }
@@ -28,42 +27,17 @@ class BuilderEntry {
 }
 
 Map<String, dynamic> _copy(Map<String, dynamic> value) =>
-    (jsonDecode(jsonEncode(value)) as Map).cast<String, dynamic>();
+    YamlDocumentDraft.deepCopyMap(value);
 
 /// Applies only edited leaf fields. Empty optional fields are represented by
 /// null, while unrelated mappings and unsupported protocol options survive.
 Map<String, dynamic> applyBuilderEdits(
   Map<String, dynamic> original,
   Map<String, dynamic> edits,
-) {
-  final result = _copy(original);
-  for (final entry in edits.entries) {
-    final path = entry.key.split('.');
-    var current = result;
-    for (final segment in path.take(path.length - 1)) {
-      final value = current[segment];
-      current[segment] = value is Map
-          ? Map<String, dynamic>.from(value)
-          : <String, dynamic>{};
-      current = current[segment] as Map<String, dynamic>;
-    }
-    if (entry.value == null) {
-      current.remove(path.last);
-    } else {
-      current[path.last] = entry.value;
-    }
-  }
-  return result;
-}
+) => YamlDocumentDraft.applyDotPathEdits(original, edits);
 
-dynamic builderValue(Map<String, dynamic> data, String path) {
-  dynamic value = data;
-  for (final segment in path.split('.')) {
-    if (value is! Map) return null;
-    value = value[segment];
-  }
-  return value;
-}
+dynamic builderValue(Map<String, dynamic> data, String path) =>
+    YamlDocumentDraft.readDotPath(data, path);
 
 /// An entry can contain keys such as `proxies` that have a different shape
 /// from the document's top-level sections. Wrap it before parsing so document

@@ -140,8 +140,12 @@ class DesktopCoreRuntime implements CoreRuntime {
       },
     );
     // The connection listener is registered before launching the sidecar.
+    // On macOS, prefer the installed LaunchDaemon helper when present and fall
+    // back to one-shot `osascript` elevation otherwise.
     if (fields['tunEnabled'] == true &&
-        (Platform.isLinux || Platform.isWindows)) {
+        (Platform.isLinux ||
+            Platform.isWindows ||
+            HelperClient.isInstalledOnMacOS)) {
       _helper = HelperClient(artifactDirectory);
       _session = nonce;
       await _helper!.start(nonce, address);
@@ -314,8 +318,10 @@ class DesktopCoreRuntime implements CoreRuntime {
     }
     _rpc = null;
     _server = null;
-    if (failure == null) _process = null;
-    await _events.close();
+    if (failure == null) {
+      _process = null;
+      await _events.close();
+    }
     if (failure != null) throw failure;
   }
 }
@@ -328,10 +334,18 @@ class AndroidCoreRuntime implements CoreRuntime {
   StreamSubscription<Map<String, dynamic>>? _rpcEvents;
   int _revision = 0;
   bool _wanted = false;
+  bool _starting = false;
+  Completer<void>? _startAbort;
   @override
   void cancelPendingStart() {
     if (!_wanted) return;
     _wanted = false;
+    final abort = _startAbort;
+    if (abort != null && !abort.isCompleted) {
+      abort.completeError(
+        const CoreException('cancelled', 'Core start was superseded'),
+      );
+    }
     unawaited(
       _service.invokeMethod<bool>('stop', ++_revision).then((_) {}).catchError((
         Object e,
@@ -345,7 +359,6 @@ class AndroidCoreRuntime implements CoreRuntime {
   Stream<Map<String, dynamic>> get events => _events.stream;
   @override
   Future<void> open(String homeDirectory, Map<String, dynamic> fields) async {
-    await ensureRustLibInitialized();
     final rpc = _rpc = CoreRpc(
       homeDirectory: homeDirectory,
       send: (bytes) {
@@ -373,6 +386,18 @@ class AndroidCoreRuntime implements CoreRuntime {
         await rpc.receive(call.arguments as Uint8List);
       }
       if (call.method == 'stopped' && _wanted && call.arguments == _revision) {
+        if (_starting) {
+          final abort = _startAbort;
+          if (abort != null && !abort.isCompleted) {
+            abort.completeError(
+              const CoreException(
+                'vpn_permission',
+                'VPN permission was denied or the Android service could not start',
+              ),
+            );
+          }
+          return;
+        }
         _events.add({'type': 'crash', 'data': 'Android VPN service stopped'});
       }
     });
@@ -380,7 +405,13 @@ class AndroidCoreRuntime implements CoreRuntime {
     if (error != null && error.isNotEmpty) {
       throw CoreException('android_init', error);
     }
-    await invoke('initClash', {'home-dir': homeDirectory, 'version': 0});
+    var sdkInt = 0;
+    try {
+      sdkInt = await _service.invokeMethod<int>('getSdkInt') ?? 0;
+    } on MissingPluginException {
+      sdkInt = 0;
+    }
+    await invoke('initClash', {'home-dir': homeDirectory, 'version': sdkInt});
   }
 
   Future<void> rpcReceive(Uint8List bytes) async => _rpc?.receive(bytes);
@@ -395,11 +426,18 @@ class AndroidCoreRuntime implements CoreRuntime {
 
   @override
   Future<void> start(Map<String, dynamic> fields) async {
+    final selectedMap = fields['selectedMap'] is Map
+        ? {
+            for (final entry in (fields['selectedMap'] as Map).entries)
+              if (entry.key is String && entry.value is String)
+                entry.key as String: entry.value as String,
+          }
+        : <String, String>{};
     final state = {
       'currentProfileName': fields['profileName'] ?? 'DClash',
       'setupParams': {
         'test-url': fields['testUrl'] ?? 'https://www.gstatic.com/generate_204',
-        'selected-map': <String, String>{},
+        'selected-map': selectedMap,
       },
       'vpnOptions': {
         'enable': fields['tunEnabled'] == true,
@@ -431,22 +469,41 @@ class AndroidCoreRuntime implements CoreRuntime {
       throw CoreException('android_state', syncError);
     }
     _wanted = true;
-    final accepted = await _service.invokeMethod<bool>('start', ++_revision);
-    if (accepted != true) {
+    _starting = true;
+    final abort = _startAbort = Completer<void>();
+    abort.future.ignore();
+    try {
+      final accepted = await _service.invokeMethod<bool>('start', ++_revision);
+      if (accepted != true) {
+        throw const CoreException(
+          'android_start',
+          'Android service rejected start',
+        );
+      }
+      final deadline = DateTime.now().add(const Duration(seconds: 60));
+      while (_wanted && DateTime.now().isBefore(deadline)) {
+        if (abort.isCompleted) {
+          await abort.future;
+          return;
+        }
+        if ((await _service.invokeMethod<int>('getRunTime') ?? 0) > 0) return;
+        await Future.any([
+          abort.future,
+          Future<void>.delayed(const Duration(milliseconds: 150)),
+        ]);
+      }
+      if (abort.isCompleted) {
+        await abort.future;
+        return;
+      }
       throw const CoreException(
-        'android_start',
-        'Android service rejected start',
+        'vpn_permission',
+        'VPN permission was denied or the Android service could not start',
       );
+    } finally {
+      _starting = false;
+      if (identical(_startAbort, abort)) _startAbort = null;
     }
-    final deadline = DateTime.now().add(const Duration(seconds: 60));
-    while (_wanted && DateTime.now().isBefore(deadline)) {
-      if ((await _service.invokeMethod<int>('getRunTime') ?? 0) > 0) return;
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-    }
-    throw const CoreException(
-      'android_start',
-      'VPN permission was denied or the Android service could not start',
-    );
   }
 
   @override

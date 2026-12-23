@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dclash_flutter/domains/script_library.dart';
 import 'package:dclash_flutter/services/script_library_service.dart';
@@ -83,6 +84,27 @@ void main() {
     final settings = SettingsService(memoryOnly: true);
     await settings.initialize();
     expect(settings.fields['autoStart'], true);
+  });
+
+  test('floating card layout defaults on and validates booleans', () async {
+    final preferences = _Preferences();
+    final settings = SettingsService(preferences: preferences);
+    await settings.initialize();
+    expect(settings.fields['floatingCardLayout'], true);
+
+    await expectLater(
+      settings.set('floatingCardLayout', 'yes'),
+      throwsFormatException,
+    );
+    expect(settings.fields['floatingCardLayout'], true);
+
+    await settings.set('floatingCardLayout', false);
+    expect(settings.fields['floatingCardLayout'], false);
+    expect(jsonDecode(preferences.stored!)['floatingCardLayout'], false);
+
+    final reopened = SettingsService(preferences: preferences);
+    await reopened.initialize();
+    expect(reopened.fields['floatingCardLayout'], false);
   });
 
   test('dashboard layout migration adds runtime resources only once', () async {
@@ -349,6 +371,109 @@ void main() {
       expect((settings.fields['bypassDomains'] as List), isNotEmpty);
       expect(jsonEncode(backup), isNot(contains('private-value')));
       expect(await settings.readSecret('webdavPassword'), 'private-value');
+    },
+  );
+
+  test(
+    'setting writes emit once and only bump appearanceVersion for app-shell keys',
+    () async {
+      final settings = SettingsService(memoryOnly: true);
+      await settings.initialize();
+      var fieldEvents = 0;
+      final sub = settings.fields.listen((_) => fieldEvents++);
+      addTearDown(sub.cancel);
+
+      final appearanceBefore = settings.appearanceVersion.value;
+      await settings.set('windowWidth', 1100);
+      expect(fieldEvents, 1);
+      expect(settings.appearanceVersion.value, appearanceBefore);
+
+      await settings.set('themeMode', 'dark');
+      expect(fieldEvents, 2);
+      expect(settings.appearanceVersion.value, appearanceBefore + 1);
+      expect(settings.appearance.themeMode, 'dark');
+      expect(settings.network.mixedPort, 7890);
+      expect(settings.observability.historyRetentionDays, 30);
+
+      final netBefore = settings.networkVersion.value;
+      final obsBefore = settings.observabilityVersion.value;
+      await settings.set('mixedPort', 8888);
+      expect(settings.networkVersion.value, netBefore + 1);
+      expect(settings.observabilityVersion.value, obsBefore);
+      expect(settings.network.mixedPort, 8888);
+
+      await settings.set('historyRetentionDays', 14);
+      expect(settings.observabilityVersion.value, obsBefore + 1);
+      expect(settings.observability.historyRetentionDays, 14);
+    },
+  );
+
+  test(
+    'file-backed settings isolate heavy blobs, migrate legacy prefs, and preserve unknown keys',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('dclash-settings-');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final legacy = _Preferences()
+        ..stored = jsonEncode({
+          'mode': 'global',
+          'scripts': ScriptLibrary(
+            scripts: [LibraryScript(id: 's1', name: 'S1', content: 'main()')],
+          ).encode(),
+          'futureFlag': 'keep-me',
+        });
+
+      final settings = SettingsService(directory: dir, preferences: legacy);
+      await settings.initialize();
+      expect(settings.network.mode, 'global');
+      expect(settings.fields['scripts'], contains('s1'));
+
+      final prefsFile = File('${dir.path}/settings/preferences.v1.json');
+      final scriptsBlob = File('${dir.path}/settings/blobs/scripts.v1.txt');
+      expect(await prefsFile.exists(), isTrue);
+      expect(await scriptsBlob.exists(), isTrue);
+      final coreJson = jsonDecode(await prefsFile.readAsString()) as Map;
+      expect(coreJson['schemaVersion'], SettingsService.currentSchemaVersion);
+      expect(coreJson.containsKey('scripts'), isFalse);
+      expect(coreJson['futureFlag'], 'keep-me');
+
+      // Updating a normal preference does not touch the scripts blob file.
+      final blobBefore = await scriptsBlob.stat();
+      await settings.set('windowWidth', 1111);
+      expect((await scriptsBlob.stat()).modified, blobBefore.modified);
+
+      // Updating a heavy blob does not rewrite preferences.v1.json.
+      final prefsBefore = await prefsFile.readAsString();
+      await settings.set(
+        'proxySelections',
+        jsonEncode({
+          'p1': {'Proxy': 'Tokyo'},
+        }),
+      );
+      expect(await prefsFile.readAsString(), prefsBefore);
+
+      // Reopen from disk and verify full round-trip + export compatibility.
+      final reopened = SettingsService(directory: dir);
+      await reopened.initialize();
+      expect(reopened.fields['windowWidth'], 1111);
+      expect(reopened.fields['scripts'], contains('s1'));
+      expect(reopened.fields['proxySelections'], contains('Tokyo'));
+      expect(reopened.export().containsKey('scripts'), isTrue);
+      expect(reopened.export().containsKey('futureFlag'), isFalse);
+    },
+  );
+
+  test(
+    'corrupt stored settings recover safely to defaults instead of locking startup',
+    () async {
+      final preferences = _Preferences()..stored = '{not-valid-json';
+      final settings = SettingsService(preferences: preferences);
+      await settings.initialize();
+      expect(settings.recoveredFromCorruption.value, isTrue);
+      expect(settings.corruptPayload, '{not-valid-json');
+      expect(settings.network.mixedPort, 7890);
+      expect(settings.appearance.themeMode, 'system');
     },
   );
 }

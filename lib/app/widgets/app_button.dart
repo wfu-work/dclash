@@ -31,13 +31,15 @@ class AppButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
     final foreground = dark ? Colors.black : Colors.white;
     final background = dark ? Colors.white : Colors.black;
-    final labelStyle = Theme.of(
-      context,
-    ).textTheme.labelLarge?.copyWith(color: foreground);
+    final labelStyle = theme.textTheme.labelLarge?.copyWith(color: foreground);
+    final height = (40 + theme.visualDensity.baseSizeAdjustment.dy)
+        .clamp(32.0, 40.0)
+        .toDouble();
     final content = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -47,7 +49,7 @@ class AppButton extends StatelessWidget {
             child: CircularProgressIndicator(strokeWidth: 2, color: foreground),
           )
         else if (icon != null)
-          AppIcon(icon!, size: 18, color: foreground),
+          AppIcon(icon!, size: 16, color: foreground),
         if (busy || icon != null) const SizedBox(width: 8),
         Flexible(
           fit: FlexFit.loose,
@@ -64,12 +66,12 @@ class AppButton extends StatelessWidget {
     final child = interactive
         ? SizedBox(
             width: expand ? double.infinity : null,
-            height: 40,
+            height: height,
             child: FilledButton(
               onPressed: busy ? null : onPressed,
               style: FilledButton.styleFrom(
-                minimumSize: const Size(0, 40),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                minimumSize: Size(0, height),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
                 backgroundColor: background,
                 foregroundColor: foreground,
                 disabledBackgroundColor: colors.onSurface.withValues(
@@ -89,9 +91,9 @@ class AppButton extends StatelessWidget {
             ),
             child: SizedBox(
               width: expand ? double.infinity : null,
-              height: 40,
+              height: height,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
                 child: Center(child: content),
               ),
             ),

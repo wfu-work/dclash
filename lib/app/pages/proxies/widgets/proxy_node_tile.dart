@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import '../../../../configs/theme/app_theme.dart';
 import '../../../../domains/proxy_group.dart';
 import '../../../widgets/app_icon.dart';
+import '../../../widgets/app_motion.dart';
 
 class ProxyNodeTile extends StatelessWidget {
   const ProxyNodeTile({
@@ -99,8 +100,11 @@ class ProxyNodeTile extends StatelessWidget {
         : delay! < 700
         ? const Color(0xffb37519)
         : colors.error;
+    final motion = AppMotion.of(context);
+    final duration = motion.duration(AppMotionTokens.row);
     return Material(
       color: selected ? colors.primaryContainer : colors.surfaceContainerHigh,
+      animationDuration: duration,
       shape: AppShapes.card.copyWith(
         side: BorderSide(
           color: selected
@@ -116,10 +120,16 @@ class ProxyNodeTile extends StatelessWidget {
           padding: compact ? const EdgeInsets.all(14) : _gridPadding,
           child: Row(
             children: [
-              AppIcon(
-                selected ? AppIcons.checkCircle : AppIcons.globe,
-                size: 20,
-                color: selected ? colors.primary : colors.onSurfaceVariant,
+              AnimatedSwitcher(
+                duration: motion.duration(AppMotionTokens.tactile),
+                switchInCurve: AppMotionTokens.enterCurve,
+                switchOutCurve: AppMotionTokens.exitCurve,
+                child: AppIcon(
+                  selected ? AppIcons.checkCircle : AppIcons.globe,
+                  key: ValueKey('nodeIcon:$selected'),
+                  size: 20,
+                  color: selected ? colors.primary : colors.onSurfaceVariant,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -138,25 +148,25 @@ class ProxyNodeTile extends StatelessWidget {
                     const SizedBox(height: _protocolGap),
                     Semantics(
                       label: '${'proxyProtocol'.tr}: ${node.type}',
-                      child: DecoratedBox(
+                      child: AnimatedContainer(
                         key: ValueKey('proxyProtocol_${node.name}'),
+                        duration: duration,
+                        curve: AppMotionTokens.enterCurve,
                         decoration: ShapeDecoration(
                           color: selected
                               ? colors.primary.withValues(alpha: .10)
                               : colors.surfaceContainerLow,
                           shape: AppShapes.pill,
                         ),
-                        child: Padding(
-                          padding: _protocolPadding,
-                          child: Text(
-                            '${'proxyProtocol'.tr} · ${node.type}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: selected
-                                  ? colors.primary
-                                  : colors.onSurfaceVariant,
-                            ),
+                        padding: _protocolPadding,
+                        child: Text(
+                          '${'proxyProtocol'.tr} · ${node.type}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: selected
+                                ? colors.primary
+                                : colors.onSurfaceVariant,
                           ),
                         ),
                       ),

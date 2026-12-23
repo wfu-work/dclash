@@ -358,8 +358,10 @@ void main() {
   });
 
   group('macOS proxy command builders', () {
-    test('filters networksetup service list headers, disabled services, and blanks', () {
-      final services = MacosProxyCommands.parseNetworkServices('''
+    test(
+      'filters networksetup service list headers, disabled services, and blanks',
+      () {
+        final services = MacosProxyCommands.parseNetworkServices('''
 An asterisk (*) denotes that a network service is disabled.
 Wi-Fi
 *Thunderbolt Bridge
@@ -367,8 +369,9 @@ USB 10/100/1000 LAN
 
 ''');
 
-      expect(services, ['Wi-Fi', 'USB 10/100/1000 LAN']);
-    });
+        expect(services, ['Wi-Fi', 'USB 10/100/1000 LAN']);
+      },
+    );
 
     test('passes bypass domains as separate networksetup arguments', () {
       final command = MacosProxyCommands.buildProxyBypass('Wi-Fi', [
@@ -497,5 +500,122 @@ USB 10/100/1000 LAN
       expect(capturedCall?.method, 'RecoverStaleProxy');
       expect(capturedCall?.arguments, {'port': 7890});
     });
+  });
+
+  group('Linux proxy snapshot restore', () {
+    test(
+      'captures and restores prior GNOME proxy configuration on stop',
+      () async {
+        final state = <String, String>{
+          'org.gnome.system.proxy mode': "'auto'",
+          'org.gnome.system.proxy ignore-hosts': "['corp.local']",
+          'org.gnome.system.proxy.http host': "'10.0.0.2'",
+          'org.gnome.system.proxy.http port': '8080',
+          'org.gnome.system.proxy.https host': "'10.0.0.2'",
+          'org.gnome.system.proxy.https port': '8443',
+          'org.gnome.system.proxy.socks host': "''",
+          'org.gnome.system.proxy.socks port': '0',
+        };
+        final writes = <List<String>>[];
+        final proxy = LinuxProxy(
+          commandRunner: ProxyCommandRunner((
+            executable,
+            arguments, {
+            runInShell = false,
+          }) async {
+            if (executable == 'gsettings' && arguments.first == 'get') {
+              final key = '${arguments[1]} ${arguments[2]}';
+              return ProcessResult(0, 0, '${state[key]}\n', '');
+            }
+            if (executable == 'gsettings' && arguments.first == 'set') {
+              writes.add(List<String>.from(arguments));
+              return ProcessResult(0, 0, '', '');
+            }
+            return ProcessResult(0, 0, '', '');
+          }),
+          executableChecker: (executable) async => executable == 'gsettings',
+        );
+
+        expect(
+          await proxy.start(
+            7890,
+            const ['localhost'],
+            desktop: 'GNOME',
+            homeDir: '/home/user',
+          ),
+          isTrue,
+        );
+        writes.clear();
+
+        expect(
+          await proxy.stop(desktop: 'GNOME', homeDir: '/home/user'),
+          isTrue,
+        );
+        expect(writes, [
+          ['set', 'org.gnome.system.proxy', 'ignore-hosts', "['corp.local']"],
+          ['set', 'org.gnome.system.proxy.http', 'host', '10.0.0.2'],
+          ['set', 'org.gnome.system.proxy.http', 'port', '8080'],
+          ['set', 'org.gnome.system.proxy.https', 'host', '10.0.0.2'],
+          ['set', 'org.gnome.system.proxy.https', 'port', '8443'],
+          ['set', 'org.gnome.system.proxy.socks', 'host', ''],
+          ['set', 'org.gnome.system.proxy.socks', 'port', '0'],
+          ['set', 'org.gnome.system.proxy', 'mode', 'auto'],
+        ]);
+      },
+    );
+
+    test(
+      'captures and restores prior KDE kioslaverc proxy settings on stop',
+      () async {
+        final home = await Directory.systemTemp.createTemp('dclash-kde-');
+        addTearDown(() async {
+          if (await home.exists()) await home.delete(recursive: true);
+        });
+        final config = File('${home.path}/.config/kioslaverc');
+        await config.parent.create(recursive: true);
+        await config.writeAsString('''
+[Proxy Settings]
+ProxyType=2
+NoProxyFor=corp.local
+httpProxy=http://10.0.0.2:8080
+''');
+
+        final writes = <List<String>>[];
+        final proxy = LinuxProxy(
+          commandRunner: ProxyCommandRunner((
+            executable,
+            arguments, {
+            runInShell = false,
+          }) async {
+            if (executable == 'kwriteconfig6') {
+              writes.add(List<String>.from(arguments));
+            }
+            return ProcessResult(0, 0, '', '');
+          }),
+          executableChecker: (executable) async =>
+              executable == 'kwriteconfig6',
+        );
+
+        expect(
+          await proxy.start(
+            7890,
+            const ['localhost'],
+            desktop: 'KDE',
+            homeDir: home.path,
+          ),
+          isTrue,
+        );
+        writes.clear();
+
+        expect(await proxy.stop(desktop: 'KDE', homeDir: home.path), isTrue);
+        expect(writes.map((args) => args.sublist(5)).toList(), [
+          ['NoProxyFor', 'corp.local'],
+          ['httpProxy', 'http://10.0.0.2:8080'],
+          ['httpsProxy', '--delete'],
+          ['socksProxy', '--delete'],
+          ['ProxyType', '2'],
+        ]);
+      },
+    );
   });
 }

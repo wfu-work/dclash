@@ -11,7 +11,6 @@ list(APPEND FLUTTER_PLUGIN_LIST
   screen_retriever_linux
   tray
   url_launcher_linux
-  wifi_ssid
   window
 )
 

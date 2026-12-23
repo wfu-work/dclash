@@ -363,7 +363,9 @@ func StopTun() {
 func StartListener() {
 	defer recoverExport("startListener")
 	if !isRunning.Load() {
-		handleStartListener()
+		if _, err := handleStartListener(); err != nil {
+			logError("startListener failed: %v", err)
+		}
 	}
 }
 

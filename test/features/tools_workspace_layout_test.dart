@@ -155,7 +155,7 @@ void main() {
     expect(find.byType(NetworkHealthView), findsOneWidget);
     await tap(tester, find.byTooltip('Back'));
 
-    await tap(tester, find.byKey(const ValueKey('toolsTrafficCard_0')));
+    await tap(tester, find.byKey(const ValueKey('toolsTrafficCard')));
     expect(find.byType(TrafficStatisticsView), findsOneWidget);
     await tap(tester, find.byTooltip('Back'));
 

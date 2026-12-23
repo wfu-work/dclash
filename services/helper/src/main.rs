@@ -1,11 +1,13 @@
 #[cfg(not(any(
     all(feature = "windows-service", target_os = "windows"),
-    target_os = "linux"
+    target_os = "linux",
+    target_os = "macos"
 )))]
 use crate::service::hub::run_service;
 #[cfg(not(any(
     all(feature = "windows-service", target_os = "windows"),
-    target_os = "linux"
+    target_os = "linux",
+    target_os = "macos"
 )))]
 use tokio::runtime::Runtime;
 
@@ -21,9 +23,15 @@ pub fn main() -> anyhow::Result<()> {
     service::linux::main()
 }
 
+#[cfg(target_os = "macos")]
+pub fn main() -> anyhow::Result<()> {
+    service::macos::main()
+}
+
 #[cfg(not(any(
     all(feature = "windows-service", target_os = "windows"),
-    target_os = "linux"
+    target_os = "linux",
+    target_os = "macos"
 )))]
 fn main() {
     if let Ok(rt) = Runtime::new() {

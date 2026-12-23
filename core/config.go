@@ -33,6 +33,7 @@ var (
 
 	errConfigNotApplied = errors.New("config is not applied")
 	errNotInitialized   = errors.New("not initialized")
+	errPathOutsideHome  = errors.New("config path must stay within the home directory")
 )
 
 func defaultSetupParams() *SetupParams {
@@ -63,9 +64,46 @@ func handleSetupConfig(params *SetupParams) error {
 	return setupConfig(params)
 }
 
+func readConfinedConfigFile(path string) ([]byte, error) {
+	homeDir := strings.TrimSpace(constant.Path.HomeDir())
+	if homeDir == "" || strings.TrimSpace(path) == "" {
+		return nil, errPathOutsideHome
+	}
+	resolvedHome, err := filepath.EvalSymlinks(homeDir)
+	if err != nil {
+		return nil, errPathOutsideHome
+	}
+	resolvedHome, err = filepath.Abs(resolvedHome)
+	if err != nil {
+		return nil, errPathOutsideHome
+	}
+	resolvedPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	resolvedPath, err = filepath.Abs(resolvedPath)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(resolvedHome, resolvedPath)
+	if err != nil || rel == "." || rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(filepath.Separator)) ||
+		filepath.IsAbs(rel) {
+		return nil, errPathOutsideHome
+	}
+	info, err := os.Stat(resolvedPath)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errPathOutsideHome
+	}
+	return os.ReadFile(resolvedPath)
+}
+
 func handleGetConfig(path string) (*config.RawConfig, error) {
 	defer scheduleLoadMemoryRelease()
-	buf, err := os.ReadFile(path)
+	buf, err := readConfinedConfigFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +116,7 @@ func handleValidateConfig(path string) error {
 }
 
 func handleDecryptConfig(params DecryptConfigParams) (string, error) {
-	buf, err := os.ReadFile(params.Path)
+	buf, err := readConfinedConfigFile(params.Path)
 	if err != nil {
 		return "", err
 	}
@@ -135,7 +173,9 @@ func applyConfig(params *SetupParams) error {
 	setTestURL(params.TestURL)
 	skipCertVerify.Store(params.SkipCertVerify)
 	applyProxyConfig(cfg, params.SelectedMap)
-	updateListeners(cfg)
+	if err := updateListeners(cfg); err != nil {
+		return err
+	}
 	reconcileGeoUpdater()
 	scheduleLoadMemoryRelease()
 	return nil
@@ -220,7 +260,9 @@ func updateConfig(params *UpdateParams) error {
 		skipCertVerify.Store(*params.SkipCertVerify)
 	}
 
-	updateListeners(currentConfig)
+	if err := updateListeners(currentConfig); err != nil {
+		return err
+	}
 	for geoType, link := range params.GeoXUrl {
 		setGeoResourceUrl(geoType, link)
 	}

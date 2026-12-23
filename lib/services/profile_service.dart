@@ -162,9 +162,11 @@ class ProfileService extends GetxService {
       upload: stats['upload'] ?? existing?.upload ?? 0,
       download: stats['download'] ?? existing?.download ?? 0,
       total: stats['total'] ?? existing?.total ?? 0,
-      expiresAt: stats['expire'] == null
-          ? existing?.expiresAt
-          : DateTime.fromMillisecondsSinceEpoch(stats['expire']! * 1000),
+      expiresAt: stats.containsKey('expire')
+          ? (stats['expire']! <= 0
+                ? null
+                : DateTime.fromMillisecondsSinceEpoch(stats['expire']! * 1000))
+          : ClashProfile.normalizeExpiresAt(existing?.expiresAt),
       autoUpdateHours: existing?.autoUpdateHours ?? 24,
       script: script ?? existing?.script ?? '',
       sharedScriptIds: sharedScriptIds ?? existing?.sharedScriptIds,
@@ -182,6 +184,9 @@ class ProfileService extends GetxService {
     } catch (_) {
       await _repository.discard(path);
       rethrow;
+    }
+    if (existing != null && existing.path != path) {
+      await _discardBestEffort(existing.path);
     }
     return profile;
   }
@@ -243,12 +248,13 @@ class ProfileService extends GetxService {
   });
 
   Future<void> remove(String id) => _mutate(() async {
-    _find(id);
+    final removed = _find(id);
     final remaining = profiles.where((profile) => profile.id != id).toList();
     await _commit(
       remaining,
       activeId.value == id ? remaining.firstOrNull?.id : activeId.value,
     );
+    await _discardBestEffort(removed.path);
   });
 
   Future<void> update(ClashProfile profile) => _mutate(() async {
@@ -300,6 +306,7 @@ class ProfileService extends GetxService {
   Future<void> restoreSnapshot(Map<String, dynamic> snapshot) =>
       _mutate(() async {
         final prepared = await compute(validateSnapshot, snapshot);
+        final previousPaths = [for (final profile in profiles) profile.path];
         final staged = <String>[];
         try {
           final restored = <ClashProfile>[];
@@ -312,6 +319,12 @@ class ProfileService extends GetxService {
             restored.add(ClashProfile.fromJson({...entry, 'path': path}));
           }
           await _commit(restored, snapshot['activeId'] as String?);
+          final kept = staged.toSet();
+          for (final oldPath in previousPaths) {
+            if (!kept.contains(oldPath)) {
+              await _discardBestEffort(oldPath);
+            }
+          }
         } catch (_) {
           for (final path in staged) {
             await _repository.discard(path);
@@ -319,6 +332,14 @@ class ProfileService extends GetxService {
           rethrow;
         }
       });
+
+  Future<void> _discardBestEffort(String path) async {
+    try {
+      await _repository.discard(path);
+    } on Object {
+      // Index commit already succeeded; leave cleanup errors non-fatal.
+    }
+  }
 
   static List<Map<String, dynamic>> validateSnapshot(
     Map<String, dynamic> snapshot,

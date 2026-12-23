@@ -1,8 +1,11 @@
 package core
 
 import (
+	"fmt"
+	"net"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,14 +43,18 @@ func handleGetIsInit() bool {
 	return isInit.Load()
 }
 
-func handleStartListener() bool {
+func handleStartListener() (bool, error) {
 	configMu.Lock()
 	defer configMu.Unlock()
 	isRunning.Store(true)
-	updateListeners(currentConfig)
+	if err := updateListeners(currentConfig); err != nil {
+		isRunning.Store(false)
+		listener.StopListener()
+		return false, err
+	}
 	resolver.ResetConnection()
 	refreshRoute()
-	return true
+	return true, nil
 }
 
 func handleStopListener() bool {
@@ -59,9 +66,9 @@ func handleStopListener() bool {
 	return true
 }
 
-func updateListeners(cfg *config.Config) {
+func updateListeners(cfg *config.Config) error {
 	if cfg == nil || !isRunning.Load() {
-		return
+		return nil
 	}
 	general := cfg.General
 	listener.PatchInboundListeners(cfg.Listeners, tunnel.Tunnel, true)
@@ -83,6 +90,64 @@ func updateListeners(cfg *config.Config) {
 	if !features.Android {
 		listener.ReCreateTun(general.Tun, tunnel.Tunnel)
 	}
+	return verifyMixedListener(general)
+}
+
+func verifyMixedListener(general *config.General) error {
+	if general == nil || general.MixedPort <= 0 {
+		return nil
+	}
+	ports := listener.GetPorts()
+	if ports != nil && ports.MixedPort == general.MixedPort {
+		return nil
+	}
+	addr := mixedListenAddress(general)
+	reason := probeListenError(addr)
+	code := "listener_failed"
+	if isAddressInUseMessage(reason) {
+		code = "port_in_use"
+	}
+	return &MethodError{
+		Code:    code,
+		Message: fmt.Sprintf("mixed port %d failed to listen on %s: %s", general.MixedPort, addr, reason),
+		Details: map[string]any{
+			"port": general.MixedPort,
+			"kind": "mixed",
+			"addr": addr,
+		},
+	}
+}
+
+func mixedListenAddress(general *config.General) string {
+	if general.AllowLan {
+		if general.BindAddress == "" || general.BindAddress == "*" {
+			return fmt.Sprintf(":%d", general.MixedPort)
+		}
+		return fmt.Sprintf("%s:%d", general.BindAddress, general.MixedPort)
+	}
+	return fmt.Sprintf("127.0.0.1:%d", general.MixedPort)
+}
+
+func probeListenError(addr string) string {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err.Error()
+	}
+	_ = ln.Close()
+
+	pc, err := net.ListenPacket("udp", addr)
+	if err != nil {
+		return err.Error()
+	}
+	_ = pc.Close()
+
+	return "address already in use"
+}
+
+func isAddressInUseMessage(text string) bool {
+	lower := strings.ToLower(text)
+	return strings.Contains(lower, "address already in use") ||
+		strings.Contains(lower, "only one usage of each socket address")
 }
 
 func handleShutdown() bool {

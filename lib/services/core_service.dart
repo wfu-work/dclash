@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:path/path.dart' as p;
@@ -16,9 +17,14 @@ import '../platform/core_lifecycle.dart';
 import '../platform/core_rpc.dart';
 import '../platform/core_runtime.dart';
 import '../platform/helper_client.dart';
+import '../platform/port_conflict.dart';
 import '../platform/startup.dart';
 import '../storage/atomic_file.dart';
 import 'config_builder.dart';
+import 'core/core_config_reconciler.dart';
+import 'core/core_event_batcher.dart';
+import 'core/core_proxy_selection_store.dart';
+import 'core/core_recovery_controller.dart';
 import 'core_ports.dart';
 import 'profile_service.dart';
 import 'settings_service.dart';
@@ -36,15 +42,43 @@ class CoreService extends GetxService
     this.preview = false,
     CoreRuntime Function()? runtimeFactory,
     Future<Directory> Function()? supportDirectory,
+    PortInspector? portInspector,
     this.recoveryBaseDelay = const Duration(seconds: 1),
     this.recoveryStablePeriod = const Duration(seconds: 30),
+    this.eventBatchWindow = Duration.zero,
+    bool? isAndroid,
   }) : _runtimeFactory = runtimeFactory ?? createCoreRuntime,
-       _supportDirectory = supportDirectory ?? getApplicationSupportDirectory {
+       _supportDirectory = supportDirectory ?? getApplicationSupportDirectory,
+       _portInspector =
+           portInspector ??
+           (!preview && runtimeFactory == null
+               ? const SystemPortInspector()
+               : const AlwaysAvailablePortInspector()),
+       _isAndroid = isAndroid ?? Platform.isAndroid {
     _lifecycle = CoreLifecycle(
       apply: _applyIntent,
       cancelStart: () => _runtime?.cancelPendingStart(),
     );
+    _recovery = CoreRecoveryController(
+      baseDelay: recoveryBaseDelay,
+      stablePeriod: recoveryStablePeriod,
+      canSchedule: () => !preview && !_maintenance && !_lifecycle.desired,
+      isRunning: () => running,
+      requestStart: () => _lifecycle.request(true),
+      requestStop: () => _lifecycle.request(false),
+      markFailed: () => status.value = CoreStatus.failed,
+      onError: _recordError,
+    );
+    _eventBatcher = CoreEventBatcher(
+      logs: logs,
+      requests: requests,
+      dnsQueries: dnsQueries,
+      delays: delays,
+      batchWindow: eventBatchWindow,
+    );
+    _selectionStore = CoreProxySelectionStore(settings, onError: _recordError);
   }
+
   @override
   final ProfileService profiles;
   @override
@@ -52,16 +86,26 @@ class CoreService extends GetxService
   final bool preview;
   final CoreRuntime Function() _runtimeFactory;
   final Future<Directory> Function() _supportDirectory;
+  final PortInspector _portInspector;
   final Duration recoveryBaseDelay;
   final Duration recoveryStablePeriod;
+  final Duration eventBatchWindow;
+  final bool _isAndroid;
+
   late final CoreLifecycle _lifecycle;
+  late final CoreRecoveryController _recovery;
+  late final CoreEventBatcher _eventBatcher;
+  late final CoreProxySelectionStore _selectionStore;
+
   @override
   final status = CoreStatus.stopped.obs;
   final error = RxnString();
   final errorCategory = Rxn<CoreErrorCategory>();
-  final recovering = false.obs;
-  final recoveryExhausted = false.obs;
-  final recoveryAttempt = 0.obs;
+  final portConflict = Rxn<PortConflictInfo>();
+  RxBool get recovering => _recovery.recovering;
+  RxBool get recoveryExhausted => _recovery.recoveryExhausted;
+  RxInt get recoveryAttempt => _recovery.recoveryAttempt;
+
   @override
   final groups = <ProxyGroup>[].obs;
   @override
@@ -85,12 +129,13 @@ class CoreService extends GetxService
   final version = ''.obs;
   @override
   final delays = <String, int>{}.obs;
+
   CoreRuntime? _runtime;
   StreamSubscription<Map<String, dynamic>>? _eventSubscription;
   Timer? _pollTimer;
-  Timer? _recoveryTimer, _recoveryStableTimer;
   Worker? _settingsWorker, _profileWorker, _profileContentWorker;
-  Future<void> _selectionWrites = Future.value();
+  Set<String> _knownProfileIds = <String>{};
+  bool _selectionPruneScheduled = false;
   String _observedProfile = '';
   bool _initialized = false;
   bool _polling = false;
@@ -98,13 +143,12 @@ class CoreService extends GetxService
   int? _scheduledInterval;
   DateTime? _lastDetailPollAt;
   bool _maintenance = false;
-  int _recoveryGeneration = 0;
-  static const _maxRecoveryAttempts = 3;
+  static const _tileChannel = MethodChannel('com.cloudrift.dclash/tile');
   int _epoch = 0;
   int _runtimeRefreshRevision = 0;
-  String _appliedSettings = '';
+  CoreConfigSnapshot? _appliedSnapshot;
   String _desiredFingerprint = '';
-  String? _appliedProfile;
+
   @override
   bool get running => status.value == CoreStatus.running;
 
@@ -127,17 +171,27 @@ class CoreService extends GetxService
       ]);
       return;
     }
+    _knownProfileIds = profiles.profiles.map((profile) => profile.id).toSet();
+    if (_knownProfileIds.isNotEmpty) {
+      unawaited(
+        _selectionStore.prune({..._knownProfileIds, ?profiles.active?.id}),
+      );
+    }
     _settingsWorker = debounce(settings.fields, (_) {
       if (running && _scheduledInterval != pollIntervalSeconds) {
         _schedulePoll(_epoch);
       }
-      if (_lifecycle.desired &&
-          _desiredFingerprint != _fingerprint(settings.fields)) {
+      final currentFingerprint = CoreConfigSnapshot.fromFields(
+        settings.rawFields,
+        profileId: profiles.active?.id,
+      ).fingerprint();
+      if (_lifecycle.desired && _desiredFingerprint != currentFingerprint) {
         unawaited(reload().catchError(_recordError));
       }
     }, time: const Duration(milliseconds: 250));
     _observedProfile = _profileFingerprint();
     _profileContentWorker = ever(profiles.profiles, (_) {
+      _scheduleSelectionPrune();
       final fingerprint = _profileFingerprint();
       if (fingerprint == _observedProfile) return;
       _observedProfile = fingerprint;
@@ -146,11 +200,36 @@ class CoreService extends GetxService
     _profileWorker = ever(profiles.activeId, (_) {
       if (_lifecycle.desired) unawaited(reload().catchError(_recordError));
     });
+    if (_isAndroid) {
+      _tileChannel.setMethodCallHandler((call) async {
+        if (call.method == 'start') {
+          unawaited(start().catchError(_recordError));
+        }
+      });
+    }
+  }
+
+  Future<void> pruneProxySelections(Set<String> validProfileIds) =>
+      _selectionStore.prune(validProfileIds);
+
+  void _scheduleSelectionPrune() {
+    if (_selectionPruneScheduled) return;
+    _selectionPruneScheduled = true;
+    scheduleMicrotask(() {
+      _selectionPruneScheduled = false;
+      if (!_initialized) return;
+      final currentIds = profiles.profiles.map((profile) => profile.id).toSet();
+      final removedIds = _knownProfileIds.difference(currentIds);
+      _knownProfileIds = currentIds;
+      if (removedIds.isNotEmpty) {
+        unawaited(_selectionStore.removeProfiles(removedIds));
+      }
+    });
   }
 
   @override
   Future<void> start() async {
-    _cancelRecovery(resetAttempt: true);
+    _recovery.cancel(resetAttempt: true);
     if (_maintenance) {
       return Future.error(
         const CoreException(
@@ -177,12 +256,33 @@ class CoreService extends GetxService
 
   @override
   Future<void> stop() {
-    _cancelRecovery(resetAttempt: true);
+    _recovery.cancel(resetAttempt: true);
     return _lifecycle.request(false);
   }
 
   @override
-  Future<void> toggle() => _lifecycle.desired ? stop() : start();
+  Future<void> toggle() =>
+      _lifecycle.desired && status.value != CoreStatus.failed
+      ? stop()
+      : start();
+
+  /// Resolves a local port conflict by switching the conflicting setting
+  /// (`mixedPort` or `controllerPort`) to [newPort] and reconnecting.
+  Future<void> switchPortAndReconnect(
+    PortConflictInfo conflict,
+    int newPort,
+  ) async {
+    if (newPort < 1 || newPort > 65535) {
+      throw const FormatException('Port must be between 1 and 65535.');
+    }
+    if (_lifecycle.desired && !running) {
+      await _lifecycle.request(false);
+    }
+    await settings.set(conflict.settingKey, newPort);
+    _clearError();
+    await start();
+  }
+
   @override
   Future<void> reload() {
     if (_maintenance) {
@@ -245,17 +345,41 @@ class CoreService extends GetxService
     }
     _clearError();
     final fields = Map<String, dynamic>.from(settings.fields);
-    final fingerprint = _fingerprint(fields);
-    _desiredFingerprint = fingerprint;
-    if (running &&
-        _appliedSettings == fingerprint &&
-        _appliedProfile == profile.id) {
-      await _applyProfile(fields);
-      return;
+    final desiredSnapshot = CoreConfigSnapshot.fromFields(
+      fields,
+      profileId: profile.id,
+    );
+    _desiredFingerprint = desiredSnapshot.fingerprint();
+    if (running && _runtime != null && _appliedSnapshot != null) {
+      final plan = CoreConfigReconciler.plan(
+        _appliedSnapshot,
+        desiredSnapshot,
+        isAndroid: _isAndroid,
+      );
+      switch (plan.tier) {
+        case CoreConfigChangeTier.none:
+          await _applyProfile(fields, revision, desiredSnapshot);
+          return;
+        case CoreConfigChangeTier.liveRuntime:
+          await _applyLiveRuntime(plan, fields, revision, desiredSnapshot);
+          return;
+        case CoreConfigChangeTier.hotReload:
+          await _applyProfile(
+            fields,
+            revision,
+            desiredSnapshot,
+            updateSystemProxy: plan.updateSystemProxy,
+          );
+          return;
+        case CoreConfigChangeTier.fullRestart:
+          break;
+      }
     }
     status.value = CoreStatus.starting;
     try {
       if (_runtime != null) await _tearDown();
+      if (revision != _lifecycle.revision) return;
+      await _checkPortsAvailable(fields);
       if (revision != _lifecycle.revision) return;
       final home = await _supportDirectory();
       await home.create(recursive: true);
@@ -307,9 +431,11 @@ class CoreService extends GetxService
         matchTarget: profile.matchTarget,
       );
       await writePrivateText(File(p.join(home.path, 'config.yaml')), content);
+      final savedSelections = _selectionStore.forProfile(profile.id);
+      fields['selectedMap'] = savedSelections;
       _messageResult(
         await runtime.invoke('setupConfig', {
-          'selected-map': _savedProxySelections(profile.id),
+          'selected-map': savedSelections,
           'test-url':
               fields['testUrl'] ?? 'https://www.gstatic.com/generate_204',
         }),
@@ -329,30 +455,82 @@ class CoreService extends GetxService
       } on CoreException {
         version.value = 'mihomo';
       }
-      _appliedSettings = fingerprint;
-      _appliedProfile = profile.id;
+      _appliedSnapshot = desiredSnapshot;
       startedAt.value = DateTime.now();
-      recovering.value = false;
-      recoveryExhausted.value = false;
-      _scheduleStableRecoveryReset();
+      _recovery.markHealthyStart();
       status.value = CoreStatus.running;
+      if (_routeWatchers.isNotEmpty) {
+        try {
+          final route = await runtime.invoke('watchRoute', true);
+          if (epoch == _epoch && running) _updateRouteState(_map(route));
+        } on Object {
+          // Diagnostic route watching must not fail core startup.
+        }
+      }
       await refreshRuntime();
       _schedulePoll(epoch);
     } catch (e) {
-      _recordError(e);
+      final failure = await _enrichPortConflict(e, fields);
+      _recordError(failure);
       try {
         await _tearDown();
       } catch (cleanup) {
-        _recordError(StateError('$e; cleanup: $cleanup'));
+        _recordError(StateError('$failure; cleanup: $cleanup'));
       }
       if (revision == _lifecycle.revision) status.value = CoreStatus.failed;
+      if (identical(failure, e)) {
+        rethrow;
+      }
+      throw failure;
+    }
+  }
+
+  Future<void> _applyLiveRuntime(
+    CoreConfigPlan plan,
+    Map<String, dynamic> fields,
+    int revision,
+    CoreConfigSnapshot desiredSnapshot,
+  ) async {
+    final runtime = _runtime;
+    if (runtime == null || revision != _lifecycle.revision) return;
+    var current = _appliedSnapshot;
+    try {
+      if (plan.updateMode) {
+        _messageResult(
+          await runtime.invoke('updateConfig', {'mode': fields['mode']}),
+        );
+        if (current != null) {
+          current = current.withField('mode', fields['mode']);
+        }
+      }
+      if (revision != _lifecycle.revision || !identical(runtime, _runtime)) {
+        return;
+      }
+      if (plan.updateSystemProxy) {
+        await runtime.setSystemProxy(fields['systemProxy'] == true, fields);
+      }
+      if (revision != _lifecycle.revision || !identical(runtime, _runtime)) {
+        return;
+      }
+      _appliedSnapshot = desiredSnapshot;
+    } catch (e) {
+      if (current != null) _appliedSnapshot = current;
+      _recordError(e);
       rethrow;
     }
   }
 
-  Future<void> _applyProfile(Map<String, dynamic> fields) async {
+  Future<void> _applyProfile(
+    Map<String, dynamic> fields,
+    int revision,
+    CoreConfigSnapshot desiredSnapshot, {
+    bool updateSystemProxy = false,
+  }) async {
     final profile = profiles.active;
-    if (profile == null || _runtime == null) return;
+    final runtime = _runtime;
+    if (profile == null || runtime == null || revision != _lifecycle.revision) {
+      return;
+    }
     try {
       final home = await _supportDirectory();
       fields['providerDirectory'] = p.join(home.path, 'providers');
@@ -364,6 +542,9 @@ class CoreService extends GetxService
         profileRules: profile.standardRules,
         matchTarget: profile.matchTarget,
       );
+      if (revision != _lifecycle.revision || !identical(runtime, _runtime)) {
+        return;
+      }
       final file = File(p.join(home.path, 'config.yaml'));
       final previous = await file.exists() ? await file.readAsString() : null;
       await writePrivateText(file, content);
@@ -372,7 +553,7 @@ class CoreService extends GetxService
           await invoke('setupConfig', {
             // A UI snapshot may be stale and an automatic group's current
             // node is not a manual override. Restore only explicit choices.
-            'selected-map': _savedProxySelections(profile.id),
+            'selected-map': _selectionStore.forProfile(profile.id),
             'test-url':
                 fields['testUrl'] ?? 'https://www.gstatic.com/generate_204',
           }),
@@ -385,6 +566,16 @@ class CoreService extends GetxService
         }
         rethrow;
       }
+      if (revision != _lifecycle.revision || !identical(runtime, _runtime)) {
+        return;
+      }
+      if (updateSystemProxy) {
+        await runtime.setSystemProxy(fields['systemProxy'] == true, fields);
+      }
+      if (revision != _lifecycle.revision || !identical(runtime, _runtime)) {
+        return;
+      }
+      _appliedSnapshot = desiredSnapshot;
       await refreshRuntime();
     } catch (e) {
       _recordError(e);
@@ -396,6 +587,7 @@ class CoreService extends GetxService
     _pollTimer?.cancel();
     _pollTimer = null;
     _lastDetailPollAt = null;
+    _eventBatcher.flush();
     final closingEpoch = _epoch++;
     final runtime = _runtime;
     Object? failure;
@@ -430,7 +622,7 @@ class CoreService extends GetxService
     startedAt.value = null;
     upload.value = download.value = memory.value = 0;
     connections.clear();
-    _appliedProfile = null;
+    _appliedSnapshot = null;
     if (failure != null) {
       _recordError(failure);
       throw failure;
@@ -460,14 +652,13 @@ class CoreService extends GetxService
   /// A desktop process can exit before its IPC handshake completes (for
   /// example while the host is entering or leaving sleep). Treat that as a
   /// recoverable start failure after returning the lifecycle intent to the
-  /// stopped state. Recovery attempts that are already in progress handle
-  /// their own retry bookkeeping in [_runRecovery].
+  /// stopped state.
   Future<void> _handleStartFailure(Object error) async {
     if (preview ||
         _maintenance ||
         !_lifecycle.desired ||
         recovering.value ||
-        _isNonRecoverable(error)) {
+        CoreRecoveryController.isNonRecoverable(error)) {
       return;
     }
     try {
@@ -478,7 +669,7 @@ class CoreService extends GetxService
     }
     if (_lifecycle.desired) return;
     status.value = CoreStatus.failed;
-    _scheduleRecovery();
+    _recovery.schedule();
   }
 
   @override
@@ -494,7 +685,8 @@ class CoreService extends GetxService
         !_lifecycle.desired ||
         running ||
         recovering.value ||
-        recoveryExhausted.value) {
+        recoveryExhausted.value ||
+        portConflict.value != null) {
       return;
     }
     try {
@@ -566,10 +758,6 @@ class CoreService extends GetxService
     if (_polling || _runtime == null) return;
     _polling = true;
     try {
-      // Traffic changes quickly, while connection metadata and memory usage
-      // are comparatively expensive to serialize and parse. Keep the former
-      // on the configured cadence and sample the latter at most every five
-      // seconds (or the configured cadence when it is slower).
       final detailInterval = Duration(
         seconds: pollIntervalSeconds < 5 ? 5 : pollIntervalSeconds,
       );
@@ -596,9 +784,6 @@ class CoreService extends GetxService
       if (includeDetails) {
         snapshot = _map(results[2]);
         final stats = _map(results[3]);
-        // RSS represents the memory currently resident in the core process.
-        // Older cores may omit it, so retain the runtime-allocation total as a
-        // compatible fallback.
         final rss = _integer(stats['rss']);
         memory.value = rss > 0
             ? rss
@@ -675,34 +860,31 @@ class CoreService extends GetxService
 
   void _handleEvent(Map<String, dynamic> event) {
     final type = event['type'];
-    // CoreRpc already decodes JSON objects as Map<String, dynamic>. Reuse
-    // that map for the common request/log/DNS path instead of copying every
-    // event; only adapt non-JSON map implementations or malformed payloads.
     final rawData = event['data'];
     final data = rawData is Map<String, dynamic> ? rawData : _map(rawData);
     switch (type) {
       case 'log':
-        _append(
-          logs,
+        _eventBatcher.enqueueLog(
           CoreLog(
             level: '${data['LogLevel'] ?? data['level'] ?? 'info'}',
             message:
                 '${data['Payload'] ?? data['payload'] ?? data['message'] ?? event['data']}',
             time: DateTime.now(),
           ),
-          1000,
         );
       case 'request':
-        _append(requests, data, 1000);
+        _eventBatcher.enqueueRequest(data);
         trafficUpdate.value = CoreTrafficUpdate(
           session: _epoch,
           connections: [_connectionFromMap(data)],
         );
       case 'dns':
-        _append(dnsQueries, data, 1000);
+        _eventBatcher.enqueueDns(data);
       case 'delay':
         final name = data['name'];
-        if (name is String) delays[name] = _integer(data['value']);
+        if (name is String) {
+          _eventBatcher.enqueueDelay(name, _integer(data['value']));
+        }
       case 'loaded':
         if (running) unawaited(refreshRuntime().catchError(_recordError));
       case 'routeChanged':
@@ -710,10 +892,11 @@ class CoreService extends GetxService
       case 'requestTraffic':
         final updates = event['data'];
         if (updates is List) {
+          final rawUpdates = updates.whereType<Map>().toList(growable: false);
           trafficUpdate.value = CoreTrafficUpdate(
             session: _epoch,
             counters: [
-              for (final raw in updates.whereType<Map>())
+              for (final raw in rawUpdates)
                 ConnectionTrafficCounter(
                   '${raw['id'] ?? ''}',
                   _integer(raw['upload']),
@@ -721,61 +904,34 @@ class CoreService extends GetxService
                 ),
             ],
           );
-          // The decoded event owns these read-only payload maps. Keep the
-          // references in the lookup table instead of copying every update;
-          // request records themselves are copied below before publication.
-          final byId = <String, Map>{
-            for (final raw in updates.whereType<Map>()) '${raw['id']}': raw,
-          };
-          // RxList's indexed setter refreshes the list immediately. A single
-          // requestTraffic event can contain many connections, so mutating
-          // requests[i] in the loop causes one notification per connection
-          // followed by another refresh. Build the changed snapshot first and
-          // publish it once to keep rebuilds and allocations bounded per
-          // event.
-          List<Map<String, dynamic>>? updatedRequests;
-          for (var i = 0; i < requests.length; i++) {
-            final request = requests[i];
-            final delta = byId['${request['id']}'];
-            if (delta == null ||
-                (request['upload'] == delta['upload'] &&
-                    request['download'] == delta['download'])) {
-              continue;
-            }
-            updatedRequests ??= List<Map<String, dynamic>>.of(requests);
-            updatedRequests[i] = {
-              ...request,
-              'upload': delta['upload'],
-              'download': delta['download'],
-            };
-          }
-          // assignAll() calls clear() and addAll(), which each refresh an
-          // RxList in GetX. Assigning the new backing list emits once.
-          if (updatedRequests != null) requests.value = updatedRequests;
+          _eventBatcher.enqueueRequestTraffic(rawUpdates);
         }
       case 'geoUpdate':
         if (data['error'] is String && (data['error'] as String).isNotEmpty) {
           _recordError(data['error']);
         }
       case 'crash':
+        final crashCode =
+            event['code'] is String && (event['code'] as String).isNotEmpty
+            ? event['code'] as String
+            : 'process_exit';
         final failure = CoreException(
-          'process_exit',
+          crashCode,
           '${event['data'] ?? 'Core stopped unexpectedly'}',
         );
         _recordError(failure);
         status.value = CoreStatus.failed;
-        final shouldRecover = _lifecycle.desired;
-        // A crash is part of the recovery sequence.  Tear the runtime down
-        // without going through the public stop() method, because a manual
-        // stop intentionally resets the bounded recovery counter.
-        final cleanup = _stopAfterCrash();
+        final shouldRecover =
+            _lifecycle.desired &&
+            !CoreRecoveryController.isNonRecoverable(failure);
+        final cleanup = _lifecycle.request(false);
         final crashRevision = _lifecycle.revision;
         unawaited(
           cleanup
               .then<void>((_) {
                 if (crashRevision == _lifecycle.revision) {
                   status.value = CoreStatus.failed;
-                  if (shouldRecover) _scheduleRecovery();
+                  if (shouldRecover) _recovery.schedule();
                 }
               })
               .catchError((error) {
@@ -792,7 +948,7 @@ class CoreService extends GetxService
     }
     final previous = settings.fields['mode'] ?? 'rule';
     final runtime = _runtime;
-    final applied = _appliedSettings;
+    final applied = _appliedSnapshot;
     final nativeApplied = running && runtime != null;
     if (nativeApplied) {
       _messageResult(await runtime.invoke('updateConfig', {'mode': mode}));
@@ -814,11 +970,11 @@ class CoreService extends GetxService
     if (nativeApplied &&
         running &&
         identical(runtime, _runtime) &&
-        _appliedSettings == applied) {
-      final fields = Map<String, dynamic>.from(jsonDecode(applied) as Map);
-      fields['mode'] = mode;
-      _appliedSettings = jsonEncode(fields);
-      _desiredFingerprint = _appliedSettings;
+        applied != null &&
+        identical(_appliedSnapshot, applied)) {
+      final updated = applied.withField('mode', mode);
+      _appliedSnapshot = updated;
+      _desiredFingerprint = updated.fingerprint();
     } else if (_lifecycle.desired) {
       await reload();
     }
@@ -826,90 +982,15 @@ class CoreService extends GetxService
 
   @override
   Future<void> selectProxy(String group, String name) async {
-    final profileId = _appliedProfile ?? profiles.active?.id;
+    final profileId = _appliedSnapshot?.profileId ?? profiles.active?.id;
     final epoch = _epoch;
-    // Invalidate snapshots requested before this selection, even while the
-    // change RPC and the settings write are still in flight.
     _runtimeRefreshRevision++;
     final response = _map(
       await invoke('changeProxy', {'group-name': group, 'proxy-name': name}),
     );
     _messageResult(response['message']);
-    await _rememberProxySelection(profileId, group, name);
+    await _selectionStore.remember(profileId, group, name);
     if (epoch == _epoch) await refreshRuntime();
-  }
-
-  Map<String, String> _savedProxySelections(String profileId) {
-    final raw = settings.fields['proxySelections'];
-    if (raw is! String || raw.trim().isEmpty) return <String, String>{};
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) return <String, String>{};
-      final profile = decoded[profileId];
-      if (profile is! Map) return <String, String>{};
-      return {
-        for (final entry in profile.entries)
-          if (entry.key is String && entry.value is String)
-            entry.key as String: entry.value as String,
-      };
-    } on Object {
-      return <String, String>{};
-    }
-  }
-
-  Future<void> _rememberProxySelection(
-    String? profileId,
-    String group,
-    String name,
-  ) async {
-    if (profileId == null || group.isEmpty || name.isEmpty) return;
-    final write = _selectionWrites.then(
-      (_) => _persistProxySelection(profileId, group, name),
-    );
-    _selectionWrites = write.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace _) {},
-    );
-    await write;
-  }
-
-  Future<void> _persistProxySelection(
-    String profileId,
-    String group,
-    String name,
-  ) async {
-    final raw = settings.fields['proxySelections'];
-    final all = <String, dynamic>{};
-    if (raw is String && raw.trim().isNotEmpty) {
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map) {
-          for (final entry in decoded.entries) {
-            if (entry.key is String && entry.value is Map) {
-              all[entry.key as String] = {
-                for (final item in (entry.value as Map).entries)
-                  if (item.key is String && item.value is String)
-                    item.key as String: item.value as String,
-              };
-            }
-          }
-        }
-      } on Object {
-        // A malformed legacy value is replaced by the new valid selection.
-      }
-    }
-    final selected = Map<String, dynamic>.from(
-      all[profileId] as Map? ?? const <String, dynamic>{},
-    );
-    selected[group] = name;
-    all[profileId] = selected;
-    try {
-      await settings.set('proxySelections', jsonEncode(all));
-    } catch (error) {
-      // Selection already changed in the running core. Keep the UI usable and
-      // surface persistence failures through the normal core error channel.
-      _recordError(error);
-    }
   }
 
   @override
@@ -1024,127 +1105,21 @@ class CoreService extends GetxService
     await DesktopStartup.setEnabled(enabled);
   }
 
-  void _scheduleRecovery() {
-    if (preview || _maintenance || _lifecycle.desired) return;
-    if (recoveryAttempt.value >= _maxRecoveryAttempts) {
-      recovering.value = false;
-      recoveryExhausted.value = true;
-      final generation = _recoveryGeneration;
-      unawaited(
-        _lifecycle
-            .request(false)
-            .then<void>((_) {
-              if (generation == _recoveryGeneration) {
-                status.value = CoreStatus.failed;
-              }
-            })
-            .catchError(_recordError),
-      );
-      return;
-    }
-    final attempt = recoveryAttempt.value + 1;
-    recoveryAttempt.value = attempt;
-    recovering.value = true;
-    recoveryExhausted.value = false;
-    final generation = ++_recoveryGeneration;
-    final multiplier = 1 << (attempt - 1);
-    _recoveryTimer?.cancel();
-    _recoveryTimer = Timer(
-      recoveryBaseDelay * multiplier,
-      () => unawaited(_runRecovery(generation, attempt)),
-    );
-  }
-
-  Future<void> _runRecovery(int generation, int attempt) async {
-    if (generation != _recoveryGeneration ||
-        _maintenance ||
-        _lifecycle.desired ||
-        preview) {
-      return;
-    }
-    _recoveryTimer = null;
-    try {
-      await _lifecycle.request(true);
-      if (generation == _recoveryGeneration) recovering.value = false;
-    } catch (error) {
-      if (generation != _recoveryGeneration) return;
-      _recordError(error);
-      if (_isNonRecoverable(error) || attempt >= _maxRecoveryAttempts) {
-        await _stopAfterRecoveryFailure(generation);
-      } else {
-        // The failed start leaves the lifecycle intent active. Move it back to
-        // stopped before scheduling the next bounded attempt.
-        try {
-          await _lifecycle.request(false);
-        } catch (cleanup) {
-          _recordError(cleanup);
-          await _stopAfterRecoveryFailure(generation);
-          return;
-        }
-        if (generation == _recoveryGeneration) {
-          status.value = CoreStatus.failed;
-          _scheduleRecovery();
-        }
-      }
-    }
-  }
-
-  Future<void> _stopAfterRecoveryFailure(int generation) async {
-    if (generation != _recoveryGeneration) return;
-    recovering.value = false;
-    recoveryExhausted.value = true;
-    try {
-      await _lifecycle.request(false);
-    } catch (error) {
-      _recordError(error);
-    }
-    if (generation == _recoveryGeneration) status.value = CoreStatus.failed;
-  }
-
-  Future<void> _stopAfterCrash() => _lifecycle.request(false);
-
-  bool _isNonRecoverable(Object error) {
-    switch (classifyCoreError(error)) {
-      case CoreErrorCategory.configuration:
-      case CoreErrorCategory.permission:
-      case CoreErrorCategory.systemProxy:
-      case CoreErrorCategory.tun:
-      case CoreErrorCategory.profile:
-      case CoreErrorCategory.maintenance:
-      case CoreErrorCategory.unsupported:
-        return true;
-      case CoreErrorCategory.process:
-      case CoreErrorCategory.timeout:
-      case CoreErrorCategory.connection:
-      case CoreErrorCategory.unknown:
-        return false;
-    }
-  }
-
-  void _cancelRecovery({required bool resetAttempt}) {
-    _recoveryGeneration++;
-    _recoveryTimer?.cancel();
-    _recoveryTimer = null;
-    recovering.value = false;
-    recoveryExhausted.value = false;
-    if (resetAttempt) recoveryAttempt.value = 0;
-  }
-
-  void _scheduleStableRecoveryReset() {
-    _recoveryStableTimer?.cancel();
-    _recoveryStableTimer = Timer(recoveryStablePeriod, () {
-      if (running && !recovering.value) recoveryAttempt.value = 0;
-    });
-  }
-
   Future<void> disposeRuntime() async {
-    _cancelRecovery(resetAttempt: true);
-    _recoveryStableTimer?.cancel();
-    if (_initialized) WidgetsBinding.instance.removeObserver(this);
+    _recovery.dispose();
+    if (_initialized) {
+      _initialized = false;
+      WidgetsBinding.instance.removeObserver(this);
+      if (_isAndroid) _tileChannel.setMethodCallHandler(null);
+    }
     _settingsWorker?.dispose();
+    _settingsWorker = null;
     _profileWorker?.dispose();
+    _profileWorker = null;
     _profileContentWorker?.dispose();
+    _profileContentWorker = null;
     await _lifecycle.close();
+    _eventBatcher.dispose();
   }
 
   @override
@@ -1153,9 +1128,107 @@ class CoreService extends GetxService
     super.onClose();
   }
 
+  Future<void> _checkPortsAvailable(Map<String, dynamic> fields) async {
+    final mixedPort = _integer(fields['mixedPort'] ?? 7890);
+    final allowLan = fields['allowLan'] == true;
+    final controllerEnabled = fields['controllerEnabled'] == true;
+    final controllerPort = _integer(fields['controllerPort'] ?? 19090);
+
+    if (mixedPort > 0 &&
+        !await _portInspector.isPortAvailable(
+          mixedPort,
+          allowLan: allowLan,
+          checkUdp: true,
+        )) {
+      throw await _buildPortConflict(
+        port: mixedPort,
+        settingKey: 'mixedPort',
+        allowLan: allowLan,
+        checkUdp: true,
+        exclude: controllerEnabled && controllerPort > 0
+            ? {controllerPort}
+            : const <int>{},
+      );
+    }
+
+    if (controllerEnabled &&
+        controllerPort > 0 &&
+        !await _portInspector.isPortAvailable(
+          controllerPort,
+          allowLan: false,
+          checkUdp: false,
+        )) {
+      throw await _buildPortConflict(
+        port: controllerPort,
+        settingKey: 'controllerPort',
+        allowLan: false,
+        checkUdp: false,
+        exclude: mixedPort > 0 ? {mixedPort} : const <int>{},
+      );
+    }
+  }
+
+  Future<Object> _enrichPortConflict(
+    Object failure,
+    Map<String, dynamic> fields,
+  ) async {
+    if (failure is PortConflictException) return failure;
+    if (classifyCoreError(failure) != CoreErrorCategory.portConflict) {
+      return failure;
+    }
+    final mixedPort = _integer(fields['mixedPort'] ?? 7890);
+    final controllerEnabled = fields['controllerEnabled'] == true;
+    final controllerPort = _integer(fields['controllerPort'] ?? 19090);
+    final allowLan = fields['allowLan'] == true;
+    final text = failure.toString().toLowerCase();
+    final isController =
+        controllerEnabled &&
+        (text.contains('controller') || text.contains('$controllerPort'));
+    final port = isController ? controllerPort : mixedPort;
+    final settingKey = isController ? 'controllerPort' : 'mixedPort';
+    return _buildPortConflict(
+      port: port,
+      settingKey: settingKey,
+      allowLan: !isController && allowLan,
+      checkUdp: !isController,
+      exclude: isController
+          ? {if (mixedPort > 0) mixedPort}
+          : {if (controllerEnabled && controllerPort > 0) controllerPort},
+      detail: coreErrorMessage(failure),
+    );
+  }
+
+  Future<PortConflictException> _buildPortConflict({
+    required int port,
+    required String settingKey,
+    required bool allowLan,
+    required bool checkUdp,
+    Set<int> exclude = const <int>{},
+    String? detail,
+  }) async {
+    final occupant = await _portInspector.findOccupant(port);
+    final suggested = await _portInspector.findAvailablePort(
+      port,
+      allowLan: allowLan,
+      checkUdp: checkUdp,
+      exclude: exclude,
+    );
+    return PortConflictException(
+      PortConflictInfo(
+        port: port,
+        settingKey: settingKey,
+        processName: occupant?.name,
+        processId: occupant?.pid,
+        suggestedPort: suggested,
+        detail: detail,
+      ),
+    );
+  }
+
   void _recordError(Object e) {
     errorCategory.value = classifyCoreError(e);
     error.value = coreErrorMessage(e);
+    portConflict.value = e is PortConflictException ? e.conflict : null;
   }
 
   void recordError(Object e) => _recordError(e);
@@ -1165,6 +1238,7 @@ class CoreService extends GetxService
   void _clearError() {
     error.value = null;
     errorCategory.value = null;
+    portConflict.value = null;
   }
 
   String _profileFingerprint() {
@@ -1182,37 +1256,6 @@ class CoreService extends GetxService
           ]);
   }
 
-  static String _fingerprint(Map<String, dynamic> fields) => jsonEncode({
-    for (final key in const [
-      'mode',
-      'mixedPort',
-      'systemProxy',
-      'tunEnabled',
-      'allowLan',
-      'ipv6',
-      'logLevel',
-      'stack',
-      'dnsOverride',
-      'tunOverride',
-      'snifferOverride',
-      'ntpOverride',
-      'addedRules',
-      'hosts',
-      'controllerEnabled',
-      'controllerPort',
-      'bypassDomains',
-      'accessControlEnabled',
-      'accessControlMode',
-      'accessControlPackages',
-      'allowBypass',
-      'unifiedDelay',
-      'tcpConcurrent',
-      'testUrl',
-      'testTimeout',
-      'scripts',
-    ])
-      key: fields[key],
-  });
   static void _messageResult(dynamic result) {
     if (result is String && result.isNotEmpty) {
       throw CoreException('core_error', result);
@@ -1221,23 +1264,7 @@ class CoreService extends GetxService
 
   static Map<String, dynamic> _map(dynamic value) =>
       value is Map ? Map<String, dynamic>.from(value) : <String, dynamic>{};
+
   static int _integer(dynamic value) =>
       value is num ? value.toInt() : int.tryParse('$value') ?? 0;
-  static void _append<T>(RxList<T> list, T value, int limit) {
-    if (list.length < limit) {
-      list.add(value);
-      return;
-    }
-    // RxList's inherited removeRange/setter can emit once per mutation. At
-    // the retention limit, mutate its backing list and publish one refresh so
-    // a busy log/request/DNS stream does not rebuild the UI twice per item.
-    // RxList exposes its backing list through a protected getter. Keeping the
-    // mutation here avoids allocating a second 1000-item list for every
-    // retained event; the single refresh below publishes the completed edit.
-    // ignore: invalid_use_of_protected_member
-    final values = list.value;
-    values.removeRange(0, values.length - limit + 1);
-    values.add(value);
-    list.refresh();
-  }
 }

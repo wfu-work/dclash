@@ -262,4 +262,42 @@ rules:
     expect(result['hosts']['old.test'], '1.1.1.1');
     expect(result['hosts']['new.test'], '127.0.0.1');
   });
+  test(
+    'strips untrusted listeners, DoH, CORS, TLS, and profile ntp write-to-system',
+    () async {
+      final result = loadYaml(
+        await ConfigBuilder.build('''
+listeners:
+  - name: exposed
+    type: mixed
+    port: 1080
+    listen: 0.0.0.0
+external-doh-server: /dns-query
+external-controller-cors:
+  allow-origins:
+    - "*"
+tls:
+  certificate: /etc/ssl/private.pem
+  private-key: /etc/ssl/private.key
+ntp:
+  enable: true
+  write-to-system: true
+proxies: []
+''', const {}),
+      );
+      expect(result.containsKey('listeners'), isFalse);
+      expect(result.containsKey('external-doh-server'), isFalse);
+      expect(result.containsKey('external-controller-cors'), isFalse);
+      expect(result.containsKey('tls'), isFalse);
+      expect(result['ntp']['write-to-system'], isNull);
+
+      // An explicit user NTP override can still opt into write-to-system.
+      final withOverride = loadYaml(
+        await ConfigBuilder.build('ntp: {enable: true}', {
+          'ntpOverride': 'write-to-system: true',
+        }),
+      );
+      expect(withOverride['ntp']['write-to-system'], isTrue);
+    },
+  );
 }

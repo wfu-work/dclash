@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../configs/theme/app_theme.dart';
+import 'app_motion.dart';
 
 class AppCard extends StatelessWidget {
   const AppCard({
@@ -45,23 +46,28 @@ class AppPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final motion = AppMotion.of(context);
     final effective = color ?? colors.onSurfaceVariant;
-    return DecoratedBox(
+    final duration = motion.duration(AppMotionTokens.tactile);
+    return AnimatedContainer(
+      duration: duration,
+      curve: AppMotionTokens.enterCurve,
       decoration: ShapeDecoration(
         shape: AppShapes.pill,
         color: color == null
             ? colors.surfaceContainerLow
             : effective.withValues(alpha: .09),
       ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        child: Text(
-          label,
-          style: Theme.of(
-            context,
-          ).textTheme.labelSmall?.copyWith(color: effective),
-        ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      child: AnimatedDefaultTextStyle(
+        duration: duration,
+        curve: AppMotionTokens.enterCurve,
+        style:
+            theme.textTheme.labelSmall?.copyWith(color: effective) ??
+            TextStyle(color: effective),
+        child: Text(label),
       ),
     );
   }

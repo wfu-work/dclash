@@ -1,0 +1,4 @@
+-keep class com.cloudrift.dclash.service.models.** { *; }
+-keep class com.cloudrift.dclash.service.VpnService { *; }
+-keep class com.cloudrift.dclash.service.ProxyService { *; }
+-keep class com.cloudrift.dclash.service.FilesProvider { *; }

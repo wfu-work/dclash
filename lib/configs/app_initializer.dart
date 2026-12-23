@@ -3,14 +3,17 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'app_services.dart';
+import '../services/app_feedback.dart';
 import '../services/backup_service.dart';
 import '../services/core_service.dart';
 import '../services/diagnostic_report_service.dart';
 import '../services/health_history_service.dart';
 import '../services/desktop_integration_service.dart';
 import '../services/desktop_shortcut_service.dart';
+import '../services/file_export_service.dart';
 import '../services/profile_notification_service.dart';
 import '../services/update_service.dart';
 import '../services/link_service.dart';
@@ -23,7 +26,10 @@ import '../services/settings_service.dart';
 import '../services/traffic_statistics_service.dart';
 
 abstract final class AppInitializer {
-  static Future<AppServices> init({bool preview = false}) async {
+  static Future<AppServices> init({
+    bool preview = false,
+    Directory? supportDirectory,
+  }) async {
     ProfileService? profiles;
     CoreService? core;
     DesktopIntegrationService? desktop;
@@ -31,16 +37,34 @@ abstract final class AppInitializer {
     ProfileNotificationService? notifications;
     Directory? temporaryDirectory;
     try {
-      final settings = SettingsService(memoryOnly: preview);
-      await settings.initialize();
+      Directory? storageDirectory;
       if (preview) {
         temporaryDirectory = await Directory.systemTemp.createTemp(
           'cloudrift-preview-',
         );
+      } else {
+        storageDirectory =
+            supportDirectory ?? await getApplicationSupportDirectory();
+        await storageDirectory.create(recursive: true);
       }
-      profiles = ProfileService(directory: temporaryDirectory);
+      final settings = SettingsService(
+        memoryOnly: preview,
+        directory: storageDirectory,
+      );
+      await settings.initialize();
+      profiles = ProfileService(
+        directory: preview ? temporaryDirectory : storageDirectory,
+      );
       await profiles.initialize();
-      core = CoreService(profiles, settings, preview: preview);
+      core = CoreService(
+        profiles,
+        settings,
+        preview: preview,
+        supportDirectory: storageDirectory == null
+            ? null
+            : () async => storageDirectory!,
+        eventBatchWindow: const Duration(milliseconds: 60),
+      );
       await core.initialize();
       final scripts = ScriptLibraryService(settings)..initialize();
       Get.put(settings, permanent: true);
@@ -53,16 +77,22 @@ abstract final class AppInitializer {
       final healthHistory = HealthHistoryService(
         memoryOnly: preview,
         settings: settings,
+        directory: storageDirectory,
       );
       await healthHistory.initialize();
       Get.put(healthHistory, permanent: true);
       final trafficStatistics = TrafficStatisticsService(
         core,
         memoryOnly: preview,
+        directory: storageDirectory,
       );
       await trafficStatistics.initialize();
       Get.put(trafficStatistics, permanent: true);
-      final nodeQuality = NodeQualityService(core, memoryOnly: preview);
+      final nodeQuality = NodeQualityService(
+        core,
+        memoryOnly: preview,
+        directory: storageDirectory,
+      );
       await nodeQuality.initialize();
       Get.put(nodeQuality, permanent: true);
       final timeline = NetworkTimelineService(
@@ -71,6 +101,7 @@ abstract final class AppInitializer {
         healthHistory,
         trafficStatistics,
         memoryOnly: preview,
+        directory: storageDirectory,
       );
       await timeline.initialize();
       Get.put(timeline, permanent: true);
@@ -81,8 +112,18 @@ abstract final class AppInitializer {
         trafficStatistics,
         timeline,
       );
+      final feedback = AppFeedback();
+      const fileExport = FileExportService();
+      Get.put(feedback, permanent: true);
+      Get.put(fileExport, permanent: true);
       final backup = BackupService(profiles, settings);
-      final link = !preview ? LinkService(profiles) : null;
+      final link = !preview
+          ? LinkService(
+              profiles,
+              onError: feedback.reportError,
+              confirmImport: feedback.confirm,
+            )
+          : null;
       Get.put(diagnostics, permanent: true);
       Get.put(backup, permanent: true);
       if (link != null) Get.put(link, permanent: true);
@@ -97,6 +138,7 @@ abstract final class AppInitializer {
         core,
         settings,
         preview: preview,
+        onError: feedback.reportError,
         beforeExit: () async {
           await shortcuts?.disposeShortcuts();
           notifications?.onClose();
@@ -117,6 +159,7 @@ abstract final class AppInitializer {
           profiles,
           settings,
           showWindow: desktop.showWindow,
+          onInAppNotice: feedback.reportNotice,
         )..initialize();
         Get.put(notifications, permanent: true);
         if (desktop.supported) {
@@ -147,6 +190,8 @@ abstract final class AppInitializer {
         notifications: notifications,
         shortcuts: shortcuts,
         updates: updates,
+        feedback: feedback,
+        fileExport: fileExport,
       );
       Get.put(services, permanent: true);
       LicenseRegistry.addLicense(() async* {

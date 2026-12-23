@@ -1,7 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
-
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -11,8 +7,8 @@ import '../../../domains/clash_profile.dart';
 import '../../../domains/core_status.dart';
 import '../../../services/config_builder.dart';
 import '../../../services/core_ports.dart';
+import '../../../services/file_export_service.dart';
 import '../../../services/profile_service.dart';
-import '../../../storage/atomic_file.dart';
 import '../../../utils/yaml_config.dart';
 
 class EffectiveProfileConfig {
@@ -172,24 +168,15 @@ class ProfilesController extends GetxController {
 
   Future<bool> exportEffectiveConfig(
     ClashProfile profile,
-    EffectiveProfileConfig config,
-  ) async {
-    final filename = profile.name.replaceAll(
-      RegExp(r'[\x00-\x1f\x7f<>:"/\\|?*]'),
-      '_',
-    );
-    final bytes = utf8.encode(config.exportContent);
-    final path = await FilePicker.platform.saveFile(
+    EffectiveProfileConfig config, {
+    FileExportService exporter = const FileExportService(),
+  }) {
+    final filename = FileExportService.sanitizeFileName(profile.name);
+    return exporter.saveText(
       dialogTitle: 'profileAction_effectiveExport'.tr,
       fileName: '$filename-effective.yaml',
-      type: FileType.custom,
-      allowedExtensions: ['yaml'],
-      bytes: Uint8List.fromList(bytes),
+      content: config.exportContent,
+      extension: 'yaml',
     );
-    if (path == null) return false;
-    if (!path.startsWith('content:')) {
-      await writePrivateAtomic(File(path), bytes);
-    }
-    return true;
   }
 }

@@ -1,15 +1,11 @@
-import 'dart:convert';
-import 'dart:io';
-
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import '../../../domains/network_health.dart';
 import '../../../domains/network_health_report.dart';
+import '../../../services/file_export_service.dart';
 import '../../../services/health_history_service.dart';
-import '../../../storage/atomic_file.dart';
 import '../../widgets/app_widgets.dart';
 
 class NetworkHealthHistoryView extends StatelessWidget {
@@ -129,23 +125,17 @@ class NetworkHealthReportView extends StatelessWidget {
 
   Future<void> _export(BuildContext context) async {
     try {
-      final report = _report();
-      final bytes = Uint8List.fromList(utf8.encode(report));
       final stamp = entry.checkedAt.toUtc().toIso8601String().replaceAll(
         RegExp(r'[-:.]'),
         '',
       );
-      final path = await FilePicker.platform.saveFile(
+      final exported = await const FileExportService().saveText(
         dialogTitle: 'healthExport'.tr,
         fileName: 'dclash-network-health-$stamp.txt',
-        type: FileType.custom,
-        allowedExtensions: ['txt'],
-        bytes: bytes,
+        content: _report(),
+        extension: 'txt',
       );
-      if (path != null && !path.startsWith('content:')) {
-        await writePrivateAtomic(File(path), bytes);
-      }
-      if (path != null && context.mounted) {
+      if (exported && context.mounted) {
         AppMessage.success(context, 'featureExported'.tr);
       }
     } on Object catch (error) {

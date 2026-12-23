@@ -1,8 +1,10 @@
+import '../services/app_feedback.dart';
 import '../services/backup_service.dart';
 import '../services/core_service.dart';
 import '../services/diagnostic_report_service.dart';
 import '../services/desktop_integration_service.dart';
 import '../services/desktop_shortcut_service.dart';
+import '../services/file_export_service.dart';
 import '../services/health_history_service.dart';
 import '../services/link_service.dart';
 import '../services/network_timeline_service.dart';
@@ -39,6 +41,8 @@ class AppServices {
     this.notifications,
     this.shortcuts,
     this.updates,
+    this.feedback,
+    this.fileExport = const FileExportService(),
   });
 
   final SettingsService settings;
@@ -57,4 +61,6 @@ class AppServices {
   final ProfileNotificationService? notifications;
   final DesktopShortcutService? shortcuts;
   final UpdateService? updates;
+  final AppFeedback? feedback;
+  final FileExportService fileExport;
 }

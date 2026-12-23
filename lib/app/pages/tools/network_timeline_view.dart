@@ -1,14 +1,11 @@
-import 'dart:io';
-
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import '../../../domains/network_timeline.dart';
 import '../../../services/diagnostic_report_service.dart';
+import '../../../services/file_export_service.dart';
 import '../../../services/network_timeline_service.dart';
-import '../../../storage/atomic_file.dart';
 import '../../widgets/app_widgets.dart';
 
 class NetworkTimelineView extends StatelessWidget {
@@ -108,22 +105,17 @@ class DiagnosticReportView extends StatelessWidget {
 
   Future<void> _export(BuildContext context) async {
     try {
-      final bytes = _report.buildArchive();
       final stamp = DateTime.now().toUtc().toIso8601String().replaceAll(
         RegExp(r'[-:.]'),
         '',
       );
-      final path = await FilePicker.platform.saveFile(
+      final exported = await const FileExportService().saveBytes(
         dialogTitle: 'diagnosticReportExport'.tr,
         fileName: 'dclash-diagnostic-report-$stamp.zip',
-        type: FileType.custom,
-        allowedExtensions: ['zip'],
-        bytes: Uint8List.fromList(bytes),
+        bytes: _report.buildArchive(),
+        extension: 'zip',
       );
-      if (path != null && !path.startsWith('content:')) {
-        await writePrivateAtomic(File(path), bytes);
-      }
-      if (path != null && context.mounted) {
+      if (exported && context.mounted) {
         AppMessage.success(context, 'featureExported'.tr);
       }
     } on Object catch (error) {

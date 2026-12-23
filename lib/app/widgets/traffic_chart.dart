@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 class TrafficChart extends StatelessWidget {
@@ -63,5 +64,5 @@ class _TrafficPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_TrafficPainter oldDelegate) =>
-      oldDelegate.values != values || oldDelegate.color != color;
+      oldDelegate.color != color || !listEquals(oldDelegate.values, values);
 }

@@ -72,83 +72,105 @@ class ToolsView extends StatelessWidget {
       maxContentWidth: 980,
       title: 'tools'.tr,
       subtitle: 'toolsWorkspaceHelp'.tr,
-      child: Obx(() {
-        final running = core.running;
-        final connections = core.connections.length;
-        final requests = core.requests.length;
-        final dnsQueries = core.dnsQueries.length;
-        final logs = core.logs.length;
-        final healthSummary = _healthSummary(context, history);
-        final trafficRevision = traffic?.revision.value ?? 0;
-        final nodeQualityRevision = nodeQuality?.revision.value ?? 0;
-        final todayTraffic = traffic?.usage(TrafficPeriod.today).total ?? 0;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (history == null)
             _PrimaryHealthCard(
               key: const ValueKey('toolsHealthCard'),
-              summary: healthSummary,
-              onOpen: () => _open(
-                context,
-                NetworkHealthView(core: core, history: history),
+              summary: _healthSummary(context, null),
+              onOpen: () =>
+                  _open(context, NetworkHealthView(core: core, history: null)),
+              onHistory: null,
+            )
+          else
+            Obx(
+              () => _PrimaryHealthCard(
+                key: const ValueKey('toolsHealthCard'),
+                summary: _healthSummary(context, history),
+                onOpen: () => _open(
+                  context,
+                  NetworkHealthView(core: core, history: history),
+                ),
+                onHistory: () =>
+                    _open(context, NetworkHealthHistoryView(history: history)),
               ),
-              onHistory: history == null
-                  ? null
-                  : () => _open(
-                      context,
-                      NetworkHealthHistoryView(history: history),
-                    ),
             ),
-            const SizedBox(height: 16),
-            _Heading('toolsQuickActions'.tr),
-            const SizedBox(height: 10),
-            _ResponsiveGrid(
-              minCellWidth: 260,
-              spacing: 36,
-              runSpacing: 30,
-              children: [
+          const SizedBox(height: 16),
+          _Heading('toolsQuickActions'.tr),
+          const SizedBox(height: 10),
+          _ResponsiveGrid(
+            minCellWidth: 260,
+            spacing: 36,
+            runSpacing: 30,
+            children: [
+              if (traffic == null)
                 _ToolCard(
-                  key: ValueKey('toolsTrafficCard_$trafficRevision'),
+                  key: const ValueKey('toolsTrafficCard'),
                   icon: AppIcons.swap,
                   title: 'trafficStatistics'.tr,
                   subtitle: 'toolsTrafficToday'.trParams({
-                    'amount': formatBytes(todayTraffic),
+                    'amount': formatBytes(0),
                   }),
                   onTap: () => _open(
                     context,
-                    TrafficStatisticsView(statistics: traffic),
+                    const TrafficStatisticsView(statistics: null),
                   ),
-                ),
-                _ToolCard(
+                )
+              else
+                Obx(() {
+                  traffic.revision.value;
+                  final todayTraffic = traffic.usage(TrafficPeriod.today).total;
+                  return _ToolCard(
+                    key: const ValueKey('toolsTrafficCard'),
+                    icon: AppIcons.swap,
+                    title: 'trafficStatistics'.tr,
+                    subtitle: 'toolsTrafficToday'.trParams({
+                      'amount': formatBytes(todayTraffic),
+                    }),
+                    onTap: () => _open(
+                      context,
+                      TrafficStatisticsView(statistics: traffic),
+                    ),
+                  );
+                }),
+              Obx(
+                () => _ToolCard(
                   key: const ValueKey('toolsUrlCard'),
                   icon: AppIcons.globe,
                   title: 'diagnosticUrl'.tr,
-                  subtitle: running
+                  subtitle: core.running
                       ? 'toolsUrlReady'.tr
                       : 'diagnosticConnectFirst'.tr,
                   onTap: () => _open(context, UrlDiagnosticsView(core: core)),
                 ),
-                _ToolCard(
+              ),
+              Obx(
+                () => _ToolCard(
                   key: const ValueKey('toolsRouteExplainCard'),
                   icon: AppIcons.route,
                   title: 'routeExplain'.tr,
-                  subtitle: running
+                  subtitle: core.running
                       ? 'toolsRouteExplainReady'.tr
                       : 'diagnosticConnectFirst'.tr,
                   onTap: () => _open(context, RouteExplanationView(core: core)),
                 ),
-                _ToolCard(
+              ),
+              Obx(
+                () => _ToolCard(
                   key: const ValueKey('toolsServicesCard'),
                   icon: AppIcons.verified,
                   title: 'diagnosticServices'.tr,
-                  subtitle: running
+                  subtitle: core.running
                       ? 'toolsServicesReady'.tr
                       : 'diagnosticConnectFirst'.tr,
                   onTap: () =>
                       _open(context, ServiceDiagnosticsView(core: core)),
                 ),
-                if (timeline != null)
-                  _ToolCard(
+              ),
+              if (timeline != null)
+                Obx(
+                  () => _ToolCard(
                     key: const ValueKey('toolsTimelineCard'),
                     icon: AppIcons.terminal,
                     title: 'timelineTitle'.tr,
@@ -160,18 +182,21 @@ class ToolsView extends StatelessWidget {
                       NetworkTimelineView(timeline: timeline, report: report),
                     ),
                   ),
-                if (report != null)
-                  _ToolCard(
-                    key: const ValueKey('toolsReportCard'),
-                    icon: AppIcons.share,
-                    title: 'diagnosticReportTitle'.tr,
-                    subtitle: 'toolsReportHelp'.tr,
-                    onTap: () =>
-                        _open(context, DiagnosticReportView(report: report)),
-                  ),
-                if (nodeQuality != null)
-                  _ToolCard(
-                    key: ValueKey('toolsNodeQualityCard_$nodeQualityRevision'),
+                ),
+              if (report != null)
+                _ToolCard(
+                  key: const ValueKey('toolsReportCard'),
+                  icon: AppIcons.share,
+                  title: 'diagnosticReportTitle'.tr,
+                  subtitle: 'toolsReportHelp'.tr,
+                  onTap: () =>
+                      _open(context, DiagnosticReportView(report: report)),
+                ),
+              if (nodeQuality != null)
+                Obx(() {
+                  nodeQuality.revision.value;
+                  return _ToolCard(
+                    key: const ValueKey('toolsNodeQualityCard'),
                     icon: AppIcons.gauge,
                     title: 'nodeQuality'.tr,
                     subtitle: 'toolsNodeQualityCount'.trParams({
@@ -180,38 +205,44 @@ class ToolsView extends StatelessWidget {
                     }),
                     onTap: () =>
                         _open(context, NodeQualityView(quality: nodeQuality)),
-                  ),
-                _ToolCard(
+                  );
+                }),
+              Obx(
+                () => _ToolCard(
                   key: const ValueKey('toolsDnsObservatoryCard'),
                   icon: AppIcons.server,
                   title: 'dnsObservatory'.tr,
                   subtitle: 'toolsDnsObservatoryCount'.trParams({
-                    'count': '$dnsQueries',
+                    'count': '${core.dnsQueries.length}',
                   }),
                   onTap: () => _open(context, DnsObservatoryView(core: core)),
                 ),
-                _ToolCard(
+              ),
+              Obx(
+                () => _ToolCard(
                   key: const ValueKey('toolsGovernanceCard'),
                   icon: AppIcons.connections,
                   title: 'connectionGovernance'.tr,
                   subtitle: 'toolsGovernanceCount'.trParams({
-                    'count': '$connections',
+                    'count': '${core.connections.length}',
                   }),
                   onTap: () =>
                       _open(context, ConnectionGovernanceView(core: core)),
                 ),
-              ],
-            ),
-            const SizedBox(height: 24),
-            _Heading('toolsLiveActivity'.tr),
-            const SizedBox(height: 10),
-            _ActivityPanel(
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+          _Heading('toolsLiveActivity'.tr),
+          const SizedBox(height: 10),
+          Obx(
+            () => _ActivityPanel(
               items: [
                 _ActivityItemData(
                   key: const ValueKey('toolsConnectionsCard'),
                   icon: AppIcons.connections,
                   title: 'connections'.tr,
-                  value: '$connections',
+                  value: '${core.connections.length}',
                   label: 'toolsActiveConnections'.tr,
                   onTap: () => _open(
                     context,
@@ -225,7 +256,7 @@ class ToolsView extends StatelessWidget {
                   key: const ValueKey('toolsRequestsCard'),
                   icon: AppIcons.swap,
                   title: 'requests'.tr,
-                  value: '$requests',
+                  value: '${core.requests.length}',
                   label: 'toolsRequestRecords'.tr,
                   onTap: () => _open(
                     context,
@@ -239,7 +270,7 @@ class ToolsView extends StatelessWidget {
                   key: const ValueKey('toolsDnsCard'),
                   icon: AppIcons.server,
                   title: 'dnsQueries'.tr,
-                  value: '$dnsQueries',
+                  value: '${core.dnsQueries.length}',
                   label: 'toolsDnsRecords'.tr,
                   onTap: () => _open(
                     context,
@@ -253,7 +284,7 @@ class ToolsView extends StatelessWidget {
                   key: const ValueKey('toolsLogsCard'),
                   icon: AppIcons.terminal,
                   title: 'logs'.tr,
-                  value: '$logs',
+                  value: '${core.logs.length}',
                   label: 'toolsLogRecords'.tr,
                   onTap: () => _open(
                     context,
@@ -262,39 +293,39 @@ class ToolsView extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 24),
-            _Heading('resources'.tr),
-            const SizedBox(height: 10),
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: Column(
-                children: [
-                  _ResourceRow(
-                    title: 'resourceLibrary'.tr,
-                    icon: AppIcons.layers,
-                    onTap: () => _open(context, const ResourceLibraryView()),
+          ),
+          const SizedBox(height: 24),
+          _Heading('resources'.tr),
+          const SizedBox(height: 10),
+          AppCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                _ResourceRow(
+                  title: 'resourceLibrary'.tr,
+                  icon: AppIcons.layers,
+                  onTap: () => _open(context, const ResourceLibraryView()),
+                ),
+                const Divider(height: 1),
+                _ResourceRow(
+                  title: 'providers'.tr,
+                  icon: AppIcons.cloud,
+                  onTap: () => _open(context, ProvidersView(core: core)),
+                ),
+                const Divider(height: 1),
+                _ResourceRow(
+                  title: 'scriptLibrary'.tr,
+                  icon: AppIcons.code,
+                  onTap: () => _open(
+                    context,
+                    ScriptLibraryView(service: services.scripts),
                   ),
-                  const Divider(height: 1),
-                  _ResourceRow(
-                    title: 'providers'.tr,
-                    icon: AppIcons.cloud,
-                    onTap: () => _open(context, ProvidersView(core: core)),
-                  ),
-                  const Divider(height: 1),
-                  _ResourceRow(
-                    title: 'scriptLibrary'.tr,
-                    icon: AppIcons.code,
-                    onTap: () => _open(
-                      context,
-                      ScriptLibraryView(service: services.scripts),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        );
-      }),
+          ),
+        ],
+      ),
     );
   }
 }

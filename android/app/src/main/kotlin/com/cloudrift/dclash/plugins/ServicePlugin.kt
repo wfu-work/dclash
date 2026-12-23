@@ -1,8 +1,11 @@
 package com.cloudrift.dclash.plugins
 
+import android.content.Context
+import android.os.Build
 import com.cloudrift.dclash.ServiceController
 import com.cloudrift.dclash.ServiceState
 import com.cloudrift.dclash.common.Components
+import com.cloudrift.dclash.common.GlobalState
 import com.cloudrift.dclash.models.SharedState
 import com.google.gson.Gson
 import io.flutter.embedding.engine.plugins.FlutterPlugin
@@ -50,6 +53,7 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         when (call.method) {
             "init" -> initialize(result)
             "shutdown" -> shutdown(result)
+            "getSdkInt" -> result.success(Build.VERSION.SDK_INT)
             "getRunTime" -> getRunTime(result)
             "syncState" -> syncState(call, result)
             "start" -> start(call, result)
@@ -105,6 +109,11 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             return
         }
         scope.launch {
+            GlobalState.application
+                .getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                .edit()
+                .putString("flutter.sharedState", data)
+                .apply()
             ServiceState.syncSharedState(state)
             result.success("")
         }

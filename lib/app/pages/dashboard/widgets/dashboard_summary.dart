@@ -60,12 +60,18 @@ class _DashboardSummaryState extends State<DashboardSummary> {
                 if (i > 0) const SizedBox(height: 16),
                 cards[i],
               ],
-            if (_details &&
-                profile != null &&
-                widget.sections.contains('currentProfile')) ...[
-              const SizedBox(height: 16),
-              _profileDetails(context, profile),
-            ],
+            AppAnimatedReveal(
+              visible:
+                  _details &&
+                  profile != null &&
+                  widget.sections.contains('currentProfile'),
+              child: profile == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 16),
+                      child: _profileDetails(context, profile),
+                    ),
+            ),
           ],
         );
       });
@@ -101,14 +107,12 @@ class _DashboardSummaryState extends State<DashboardSummary> {
           textStyle: theme.textTheme.labelMedium,
         ),
         iconAlignment: IconAlignment.end,
-        icon: AppIcon(
-          profile == null
-              ? AppIcons.chevronRight
-              : _details
-              ? AppIcons.chevronUp
-              : AppIcons.chevronDown,
-          size: 16,
-        ),
+        icon: profile == null
+            ? const AppIcon(AppIcons.chevronRight, size: 16)
+            : AppRotatingChevron(
+                expanded: _details,
+                child: const AppIcon(AppIcons.chevronDown, size: 16),
+              ),
         label: Text(
           (profile == null
                   ? 'browseProfiles'
@@ -123,9 +127,9 @@ class _DashboardSummaryState extends State<DashboardSummary> {
       if (profile?.source == ProfileSource.remote)
         _InfoField(
           label: 'profileDetailExpiry'.tr,
-          value: profile!.expiresAt == null
+          value: profile!.effectiveExpiresAt == null
               ? 'profileNoExpiry'.tr
-              : _date(profile.expiresAt!),
+              : _date(profile.effectiveExpiresAt!),
         ),
       if (profile != null)
         _InfoField(
@@ -238,9 +242,9 @@ class _DashboardSummaryState extends State<DashboardSummary> {
         ),
         (
           'profileDetailExpiry'.tr,
-          profile.expiresAt == null
+          profile.effectiveExpiresAt == null
               ? 'profileNoExpiry'.tr
-              : _date(profile.expiresAt!),
+              : _date(profile.effectiveExpiresAt!),
         ),
       ],
     ];

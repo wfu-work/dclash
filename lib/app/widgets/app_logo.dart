@@ -9,23 +9,31 @@ class AppLogo extends StatelessWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final iconSize = size * .82;
-    // The transparent source has a slightly taller upper contour. A small
-    // optical correction keeps the mark centered inside the round badge.
-    final opticalOffset = size * .012;
+    final radius = BorderRadius.circular(size * .24);
+    final badgeBackground = isDark ? const Color(0xFF111827) : Colors.white;
     return SizedBox.square(
       dimension: size,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHigh,
-          shape: BoxShape.circle,
+          color: badgeBackground,
+          borderRadius: radius,
           border: Border.all(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: .7),
-            width: .5,
+            color: theme.colorScheme.outlineVariant.withValues(alpha: .85),
+            width: .75,
           ),
+          boxShadow: isDark
+              ? const []
+              : [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: .06),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
         ),
-        child: Center(
-          child: Transform.translate(
-            offset: Offset(0, opticalOffset),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: Center(
             child: SizedBox.square(
               dimension: iconSize,
               child: Image.asset(

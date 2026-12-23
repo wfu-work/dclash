@@ -49,8 +49,15 @@ VIAddVersionKey "LegalCopyright" "Copyright (C) Cloudrift"
 !define MUI_ABORTWARNING
 !define MUI_ICON "${INSTALLER_ICON}"
 !define MUI_UNICON "${INSTALLER_ICON}"
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_FUNCTION LaunchAsUser
 !define MUI_FINISHPAGE_RUN_TEXT "启动 ${APP_NAME}"
+
+; Launch via Explorer so the desktop app starts at standard user integrity
+; instead of inheriting Administrator elevation from the NSIS installer.
+Function LaunchAsUser
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APP_EXE}"'
+FunctionEnd
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -82,6 +89,8 @@ Section "${APP_NAME}" SecApplication
 SectionEnd
 
 Section "Uninstall"
+  IfFileExists "$INSTDIR\DClashHelperService.exe" 0 +2
+    ExecWait '"$INSTDIR\DClashHelperService.exe" uninstall'
   Delete "$DESKTOP\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
   RMDir "$SMPROGRAMS\${APP_NAME}"

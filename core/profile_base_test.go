@@ -202,7 +202,8 @@ func TestLoadConfigWithBaseWritesAConfigThatLoadsAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handleGetProfileBase = %v", err)
 	}
-	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	home := withConfigHome(t)
+	configPath := filepath.Join(home, "config.yaml")
 	cfg, err := loadConfigWithBase(
 		&SetupBase{Path: path, Overlay: overlayOf(t, base, []string{"DOMAIN,added.test,DIRECT"}, nil)},
 		configPath,

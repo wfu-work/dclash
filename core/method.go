@@ -170,6 +170,12 @@ func withoutArguments[R any](run func() R) methodHandler {
 	}
 }
 
+func withoutArgumentsFallible[R any](run func() (R, error)) methodHandler {
+	return func(*MethodCall) (any, error) {
+		return run()
+	}
+}
+
 func acknowledged(run func()) methodHandler {
 	return func(*MethodCall) (any, error) {
 		run()
@@ -182,7 +188,7 @@ var methodHandlers = map[CoreMethod]methodHandler{
 	getIsInitMethod:                withoutArguments(handleGetIsInit),
 	forceGcMethod:                  acknowledged(handleForceGC),
 	shutdownMethod:                 withoutArguments(handleShutdown),
-	startListenerMethod:            withoutArguments(handleStartListener),
+	startListenerMethod:            withoutArgumentsFallible(handleStartListener),
 	stopListenerMethod:             withoutArguments(handleStopListener),
 	getMemoryStatsMethod:           withoutArguments(handleGetMemoryStats),
 	startLogMethod:                 acknowledged(handleStartLog),

@@ -15,12 +15,16 @@ final class TrayStatusItem {
         }
         button.addSubview(contentView)
         contentView.translatesAutoresizingMaskIntoConstraints = false
+        let heightConstraint = contentView.heightAnchor.constraint(
+            equalToConstant: NSStatusBar.system.thickness
+        )
+        heightConstraint.priority = .defaultHigh
         NSLayoutConstraint.activate([
             contentView.leadingAnchor.constraint(equalTo: button.leadingAnchor),
             contentView.trailingAnchor.constraint(equalTo: button.trailingAnchor),
             contentView.topAnchor.constraint(equalTo: button.topAnchor),
             contentView.bottomAnchor.constraint(equalTo: button.bottomAnchor),
-            contentView.heightAnchor.constraint(equalToConstant: NSStatusBar.system.thickness),
+            heightConstraint,
         ])
     }
 
@@ -63,6 +67,7 @@ private final class TrayContentView: NSView {
         view.imageScaling = .scaleProportionallyDown
         view.isHidden = true
         view.setContentHuggingPriority(.required, for: .horizontal)
+        view.setContentCompressionResistancePriority(.required, for: .horizontal)
         return view
     }()
 
@@ -84,10 +89,10 @@ private final class TrayContentView: NSView {
         addSubview(stackView)
         stackView.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            stackView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            stackView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            stackView.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            stackView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            stackView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            stackView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            stackView.topAnchor.constraint(equalTo: topAnchor, constant: 1),
+            stackView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
         ])
 
         applyPosition("leading")
@@ -111,8 +116,38 @@ private final class TrayContentView: NSView {
         let sizeChanged = previousSize != image.size
         imageView.image = image
         imageView.isHidden = false
+        updateImageTint()
         applyPosition(position)
         return wasHidden != imageView.isHidden || sizeChanged
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateImageTint()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateImageTint()
+    }
+
+    private func updateImageTint() {
+        guard imageView.image?.isTemplate == true else {
+            imageView.contentTintColor = nil
+            return
+        }
+        let appearance = effectiveAppearance.bestMatch(from: [
+            .darkAqua,
+            .vibrantDark,
+            .aqua,
+            .vibrantLight,
+        ])
+        switch appearance {
+        case .darkAqua, .vibrantDark:
+            imageView.contentTintColor = .white
+        default:
+            imageView.contentTintColor = .black
+        }
     }
 
     func setTitle(_ title: String) -> Bool {

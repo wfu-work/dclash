@@ -23,6 +23,10 @@ jobs:
         run: flutter pub get
       - name: Analyze application code
         run: flutter analyze --no-pub
+      - name: Analyze proxy and setup hook packages
+        run: |
+          flutter analyze --no-pub plugins/proxy
+          (cd plugins/setup/setup_hooks && dart pub get && dart analyze && dart test)
       - name: Run application tests
         run: dart tool/test.dart --no-pub --concurrency=2
       - name: Run proxy plugin tests
@@ -58,8 +62,40 @@ jobs:
         run: dart tool/test.dart --no-pub --concurrency=2
       - name: Run proxy plugin tests
         run: flutter test --no-pub plugins/proxy/test
+      - name: Run Rust IPC and QuickJS tests
+        run: cargo test --manifest-path plugins/rust_api/rust/Cargo.toml
+      - name: Run Windows helper unit tests
+        run: cargo test --manifest-path services/helper/Cargo.toml
       - name: Build Windows debug application
         run: dart tool/build.dart windows --debug --no-pub
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0
+      - name: Run Rust IPC and QuickJS tests
+        run: cargo test --manifest-path plugins/rust_api/rust/Cargo.toml
+      - name: Run Linux helper unit tests
+        run: cargo test --manifest-path services/helper/Cargo.toml
+
+  macos-helper:
+    runs-on: macos-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0
+      - name: Run Rust IPC and QuickJS tests
+        run: cargo test --manifest-path plugins/rust_api/rust/Cargo.toml
+      - name: Run macOS helper unit tests
+        run: cargo test --manifest-path services/helper/Cargo.toml
 
   go:
     runs-on: ubuntu-latest

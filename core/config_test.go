@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/adapter/inbound"
+	"github.com/metacubex/mihomo/component/age"
 	"github.com/metacubex/mihomo/component/updater"
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
@@ -1040,5 +1041,62 @@ func TestTestDelayStopsQueueingOnceTheTimeoutIsSpent(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("handleTestDelay outlived the timeout it was given, waiting for a slot")
+	}
+}
+
+func withConfigHome(t *testing.T) string {
+	t.Helper()
+	previous := constant.Path.HomeDir()
+	home := t.TempDir()
+	constant.SetHomeDir(home)
+	t.Cleanup(func() { constant.SetHomeDir(previous) })
+	return home
+}
+
+func TestHandleGetConfigRejectsPathsOutsideHomeDir(t *testing.T) {
+	home := withConfigHome(t)
+	outsideDir := t.TempDir()
+	outside := filepath.Join(outsideDir, "secret.yaml")
+	if err := os.WriteFile(outside, []byte("mixed-port: 7890\n"), 0o600); err != nil {
+		t.Fatalf("write outside: %v", err)
+	}
+	if _, err := handleGetConfig(outside); err == nil {
+		t.Error("handleGetConfig accepted a path outside homeDir")
+	}
+	if err := handleValidateConfig(filepath.Join(home, "..", filepath.Base(outsideDir), "secret.yaml")); err == nil {
+		t.Error("handleValidateConfig accepted a parent traversal path")
+	}
+	symlink := filepath.Join(home, "escape.yaml")
+	if err := os.Symlink(outside, symlink); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	if _, err := handleGetConfig(symlink); err == nil {
+		t.Error("handleGetConfig followed a symlink outside homeDir")
+	}
+}
+
+func TestHandleDecryptConfigRejectsPathsOutsideHomeDir(t *testing.T) {
+	home := withConfigHome(t)
+	secretKey, publicKey, err := age.GenX25519KeyPair()
+	if err != nil {
+		t.Fatalf("generate key pair: %v", err)
+	}
+	encrypted, err := age.EncryptBytes([]byte("mixed-port: 7890\n"), publicKey)
+	if err != nil {
+		t.Fatalf("encrypt: %v", err)
+	}
+	outside := filepath.Join(t.TempDir(), "secret.age")
+	if err := os.WriteFile(outside, encrypted, 0o600); err != nil {
+		t.Fatalf("write outside: %v", err)
+	}
+	if _, err := handleDecryptConfig(DecryptConfigParams{Path: outside, AgeSecretKey: secretKey}); err == nil {
+		t.Error("handleDecryptConfig accepted a path outside homeDir")
+	}
+	symlink := filepath.Join(home, "escape.age")
+	if err := os.Symlink(outside, symlink); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	if _, err := handleDecryptConfig(DecryptConfigParams{Path: symlink, AgeSecretKey: secretKey}); err == nil {
+		t.Error("handleDecryptConfig followed a symlink outside homeDir")
 	}
 }

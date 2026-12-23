@@ -123,20 +123,50 @@ class WorkspaceView extends GetView<WorkspaceController> {
                                 child: _sidebar(context, core),
                               ),
                             Expanded(
-                              child: Obx(
-                                () => AppWorkspaceSurface(
+                              child: Obx(() {
+                                final index = controller.index.value;
+                                final floating =
+                                    _dependencies
+                                        .settings
+                                        .fields['floatingCardLayout'] !=
+                                    false;
+                                final activeProfile =
+                                    _dependencies.profiles.active?.name;
+                                return AppWorkspaceSurface(
                                   desktop: desktop,
-                                  child: IndexedStack(
-                                    index: controller.index.value,
-                                    children: [
-                                      for (var i = 0; i < pages.length; i++)
-                                        controller.visited.contains(i)
-                                            ? pages[i]
-                                            : const SizedBox.shrink(),
-                                    ],
+                                  floating: floating,
+                                  topBar: desktop
+                                      ? AppWorkspaceTopBar(
+                                          key: const ValueKey(
+                                            'workspaceTopBar',
+                                          ),
+                                          icon: icons[index],
+                                          items: [
+                                            'brandName'.tr,
+                                            labels[index].tr,
+                                          ],
+                                          floating: floating,
+                                          trailing: _topBarStatus(
+                                            context,
+                                            core: core,
+                                            profileName: activeProfile,
+                                          ),
+                                        )
+                                      : null,
+                                  child: AppContentTransition(
+                                    transitionKey: index,
+                                    child: IndexedStack(
+                                      index: index,
+                                      children: [
+                                        for (var i = 0; i < pages.length; i++)
+                                          controller.visited.contains(i)
+                                              ? pages[i]
+                                              : const SizedBox.shrink(),
+                                      ],
+                                    ),
                                   ),
-                                ),
-                              ),
+                                );
+                              }),
                             ),
                           ],
                         ),
@@ -149,6 +179,44 @@ class WorkspaceView extends GetView<WorkspaceController> {
             },
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _topBarStatus(
+    BuildContext context, {
+    required CoreService core,
+    required String? profileName,
+  }) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final summary = profileName != null && profileName.trim().isNotEmpty
+        ? '${core.status.value.name.tr} · $profileName'
+        : core.status.value.name.tr;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 260),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DecoratedBox(
+            decoration: ShapeDecoration(
+              shape: const CircleBorder(),
+              color: core.running ? const Color(0xFF239464) : colors.outline,
+            ),
+            child: const SizedBox.square(dimension: 6),
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              summary,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -186,19 +254,24 @@ class WorkspaceView extends GetView<WorkspaceController> {
         ),
         const SizedBox(height: 30),
         Obx(
-          () => Column(
-            children: [
-              for (var i = 0; i < labels.length; i++)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: AppNavigationItem(
+          () => AppSlidingNavTrack(
+            selectedIndex: controller.index.value,
+            itemCount: labels.length,
+            itemSpacing: 4,
+            child: Column(
+              children: [
+                for (var i = 0; i < labels.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 4),
+                  AppNavigationItem(
                     label: labels[i].tr,
                     icon: icons[i],
                     selected: controller.index.value == i,
+                    suppressSelectionFill: true,
                     onTap: () => controller.select(i),
                   ),
-                ),
-            ],
+                ],
+              ],
+            ),
           ),
         ),
         const Spacer(),

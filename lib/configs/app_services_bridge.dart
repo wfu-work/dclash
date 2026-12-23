@@ -1,10 +1,12 @@
 import 'package:get/get.dart';
 
+import '../services/app_feedback.dart';
 import '../services/backup_service.dart';
 import '../services/core_service.dart';
 import '../services/diagnostic_report_service.dart';
 import '../services/desktop_integration_service.dart';
 import '../services/desktop_shortcut_service.dart';
+import '../services/file_export_service.dart';
 import '../services/health_history_service.dart';
 import '../services/link_service.dart';
 import '../services/network_timeline_service.dart';
@@ -38,6 +40,8 @@ AppServices appServicesFromGetX() => AppServices(
   notifications: _find<ProfileNotificationService>(),
   shortcuts: _find<DesktopShortcutService>(),
   updates: _find<UpdateService>(),
+  feedback: _find<AppFeedback>(),
+  fileExport: _find<FileExportService>() ?? const FileExportService(),
 );
 
 CoreService coreFromGetX() => Get.find<CoreService>();

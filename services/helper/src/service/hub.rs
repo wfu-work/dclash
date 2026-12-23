@@ -6,12 +6,13 @@ use std::convert::Infallible;
 use std::fs::{File, OpenOptions};
 #[cfg(all(
     not(all(feature = "windows-service", target_os = "windows")),
-    not(target_os = "linux")
+    not(any(target_os = "linux", target_os = "macos"))
 ))]
 use std::future::pending;
 #[cfg(not(any(
     all(feature = "windows-service", target_os = "windows"),
-    target_os = "linux"
+    target_os = "linux",
+    target_os = "macos"
 )))]
 use std::future::Future;
 use std::io::{BufRead, Error, Read};
@@ -43,14 +44,15 @@ use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 #[cfg(not(any(
     all(feature = "windows-service", target_os = "windows"),
-    target_os = "linux"
+    target_os = "linux",
+    target_os = "macos"
 )))]
 const LISTEN_PORT: u16 = 47991;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 const CORE_PIPE_PREFIX: &str = r"\\.\pipe\DClashCore_";
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const CORE_SOCKET_PREFIX: &str = "/tmp/DClashSocket_";
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const CORE_SOCKET_SUFFIX: &str = ".sock";
 const PROTOCOL_VERSION_HEADER: &str = "x-dclash-helper-protocol";
 #[cfg(windows)]
@@ -129,9 +131,18 @@ struct ManagedCore {
 }
 
 impl ManagedCore {
-    fn adopt(session_id: String, child: Child) -> Result<Self, Error> {
+    #[allow(unused_mut)]
+    fn adopt(session_id: String, mut child: Child) -> Result<Self, Error> {
         #[cfg(windows)]
-        let job = CoreJob::bind(&child)?;
+        let job = match CoreJob::bind(&child) {
+            Ok(job) => job,
+            Err(error) => {
+                // Never leave an elevated Core orphaned outside the JobObject.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        };
         Ok(Self {
             session_id,
             child,
@@ -171,13 +182,13 @@ impl ManagedCore {
 
     /// Only the TUN device dies with the process; SIGTERM lets the Core remove
     /// the policy routes sing-tun installed for it.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn request_exit(&mut self) -> bool {
         // SAFETY: the child is unreaped, so its pid cannot have been recycled.
         unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM) == 0 }
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     fn request_exit(&mut self) -> bool {
         false
     }
@@ -225,7 +236,11 @@ foreach ($adapter in $adapters) {
   }
 }
 "#;
-    let status = Command::new("powershell.exe")
+    let powershell = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let status = Command::new(powershell)
         .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
         .creation_flags(CREATE_NO_WINDOW)
         .status()?;
@@ -310,7 +325,7 @@ impl VerifiedCore {
             .current_dir(&self.directory)
             .stderr(Stdio::piped())
             .arg(address);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         adopt_core_owner(&mut command)?;
         command.spawn()
     }
@@ -327,6 +342,23 @@ fn adopt_core_owner(command: &mut Command) -> Result<(), Error> {
     unsafe {
         command.pre_exec(move || {
             if libc::setresgid(gid, 0, 0) != 0 || libc::setresuid(uid, 0, 0) != 0 {
+                return Err(Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn adopt_core_owner(command: &mut Command) -> Result<(), Error> {
+    use std::os::unix::process::CommandExt;
+
+    let (uid, gid) = super::macos::core_owner()?;
+    // SAFETY: async-signal-safe calls touching only this child, before exec.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::setregid(gid, 0) != 0 || libc::setreuid(uid, 0) != 0 {
                 return Err(Error::last_os_error());
             }
             Ok(())
@@ -384,7 +416,7 @@ fn open_verified_core(path: &Path, expected_sha256: &str) -> Result<File, Error>
     Ok(core_file)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn is_allowed_core_address(address: &str) -> bool {
     let Some(suffix) = address.strip_prefix(CORE_PIPE_PREFIX) else {
         return false;
@@ -392,7 +424,7 @@ fn is_allowed_core_address(address: &str) -> bool {
     is_valid_session_id(suffix)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn is_allowed_core_address(address: &str) -> bool {
     let Some(suffix) = address.strip_prefix(CORE_SOCKET_PREFIX) else {
         return false;
@@ -581,6 +613,10 @@ fn start(start_params: StartParams) -> warp::reply::Response {
     }
     #[cfg(target_os = "linux")]
     if let Err(error) = super::linux::ensure_owner_socket(&start_params.address) {
+        return error_response("invalidRequest", error.to_string(), StatusCode::BAD_REQUEST);
+    }
+    #[cfg(target_os = "macos")]
+    if let Err(error) = super::macos::ensure_owner_socket(&start_params.address) {
         return error_response("invalidRequest", error.to_string(), StatusCode::BAD_REQUEST);
     }
     launch(start_params)
@@ -984,7 +1020,7 @@ pub(super) fn release_managed_core_on_shutdown() {
 
 #[cfg(all(
     not(all(feature = "windows-service", target_os = "windows")),
-    not(target_os = "linux")
+    not(any(target_os = "linux", target_os = "macos"))
 ))]
 pub async fn run_service() -> anyhow::Result<()> {
     run_service_until(pending(), || Ok(())).await
@@ -992,7 +1028,8 @@ pub async fn run_service() -> anyhow::Result<()> {
 
 #[cfg(not(any(
     all(feature = "windows-service", target_os = "windows"),
-    target_os = "linux"
+    target_os = "linux",
+    target_os = "macos"
 )))]
 async fn run_service_until<F, S>(shutdown: F, on_started: S) -> anyhow::Result<()>
 where
@@ -1024,9 +1061,9 @@ mod tests {
             .unwrap_or_else(|error| error.into_inner())
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     const ALLOWED_CORE_ADDRESS: &str = r"\\.\pipe\DClashCore_0123456789abcdef0123456789abcdef";
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     const ALLOWED_CORE_ADDRESS: &str = "/tmp/DClashSocket_4821.sock";
 
     fn spawn_placeholder_core() -> Child {
@@ -1381,7 +1418,7 @@ mod tests {
         release_managed_core(&mut managed).unwrap();
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn spawn_shell_core_once_ready(script: &str) -> Child {
         let mut child = Command::new("sh")
             .args(["-c", script])
@@ -1397,7 +1434,7 @@ mod tests {
         child
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn terminate_lets_the_core_exit_on_its_own_before_killing_it() {
         use std::os::unix::process::ExitStatusExt;
@@ -1417,7 +1454,7 @@ mod tests {
         assert_eq!(status.signal(), None);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn terminate_kills_a_core_that_ignores_the_exit_request() {
         use std::os::unix::process::ExitStatusExt;
@@ -1626,7 +1663,7 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     #[test]
     fn only_accepts_random_core_pipe_namespace() {
         assert!(is_allowed_core_address(
@@ -1647,7 +1684,7 @@ mod tests {
         ));
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn only_accepts_random_core_socket_namespace() {
         assert!(is_allowed_core_address("/tmp/DClashSocket_4821.sock"));

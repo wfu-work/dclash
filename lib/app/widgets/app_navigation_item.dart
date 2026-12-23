@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../configs/theme/app_theme.dart';
 import 'app_icon.dart';
+import 'app_motion.dart';
 
 class AppNavigationItem extends StatelessWidget {
   const AppNavigationItem({
@@ -11,12 +12,13 @@ class AppNavigationItem extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.vertical = false,
+    this.suppressSelectionFill = false,
     this.trailing,
   });
 
   final String label;
   final IconData icon;
-  final bool selected, vertical;
+  final bool selected, vertical, suppressSelectionFill;
   final VoidCallback onTap;
   final Widget? trailing;
 
@@ -24,18 +26,20 @@ class AppNavigationItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final motion = AppMotion.of(context);
     final foreground = selected ? colors.onSurface : colors.onSurfaceVariant;
     final symbol = AppIcon(icon, size: vertical ? 22 : 18, color: foreground);
-    final text = Text(
-      label,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
+    final text = AnimatedDefaultTextStyle(
+      duration: motion.duration(AppMotionTokens.row),
+      curve: AppMotionTokens.enterCurve,
       style:
           (vertical ? theme.textTheme.labelSmall : theme.textTheme.bodyMedium)
               ?.copyWith(
                 color: foreground,
                 fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
-              ),
+              ) ??
+          TextStyle(color: foreground),
+      child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
     );
     return Semantics(
       selected: selected,
@@ -45,7 +49,10 @@ class AppNavigationItem extends StatelessWidget {
         message: label,
         excludeFromSemantics: true,
         child: Material(
-          color: selected ? colors.surfaceContainerHighest : Colors.transparent,
+          color: selected && !suppressSelectionFill
+              ? colors.surfaceContainerHighest
+              : Colors.transparent,
+          animationDuration: motion.duration(AppMotionTokens.row),
           shape: AppShapes.control,
           clipBehavior: Clip.antiAlias,
           child: InkWell(

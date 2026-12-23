@@ -11,6 +11,7 @@ import 'package:dclash_flutter/services/core_service.dart';
 import 'package:dclash_flutter/services/profile_service.dart';
 import 'package:dclash_flutter/services/settings_service.dart';
 import 'package:dclash_flutter/services/traffic_statistics_service.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 
@@ -32,6 +33,7 @@ Map<String, dynamic> proxySnapshot(String selected) => {
 
 class TestProfiles extends ProfileService {
   String content = 'proxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n';
+  Completer<void>? readGate;
   ClashProfile current = const ClashProfile(
     id: 'fixture',
     name: 'Test fixture',
@@ -41,7 +43,10 @@ class TestProfiles extends ProfileService {
   @override
   ClashProfile? get active => current;
   @override
-  Future<String> readContent(ClashProfile profile) async => content;
+  Future<String> readContent(ClashProfile profile) async {
+    if (readGate != null) await readGate!.future;
+    return content;
+  }
 }
 
 class TestRuntime implements CoreRuntime {
@@ -53,6 +58,7 @@ class TestRuntime implements CoreRuntime {
   bool failClose = false;
   final modeUpdates = <String>[];
   final openedFields = <Map<String, dynamic>>[];
+  final startedFields = <Map<String, dynamic>>[];
   Map<String, dynamic> memoryStats = {
     'rss': 32 * 1024 * 1024,
     'heapInuse': 8 * 1024 * 1024,
@@ -86,6 +92,7 @@ class TestRuntime implements CoreRuntime {
   @override
   Future<void> start(Map<String, dynamic> fields) async {
     calls.add('start');
+    startedFields.add(Map<String, dynamic>.from(fields));
     if (crashOnStart) {
       controller.add({'type': 'crash', 'data': 'Core process exited'});
     }
@@ -996,4 +1003,323 @@ void main() {
       await service.disposeRuntime();
     },
   );
+  test(
+    'start forwards saved proxy selections and restores route watching after recovery',
+    () async {
+      await settings.set(
+        'proxySelections',
+        jsonEncode({
+          'fixture': {'Proxy': 'Seoul'},
+        }),
+      );
+      final first = TestRuntime();
+      final replacement = TestRuntime();
+      var creations = 0;
+      final service = CoreService(
+        TestProfiles(),
+        settings,
+        runtimeFactory: () => creations++ == 0 ? first : replacement,
+        supportDirectory: () async => directory,
+        recoveryBaseDelay: const Duration(milliseconds: 5),
+      );
+      final watcher = Object();
+      await service.setRouteWatching(watcher, enabled: true);
+      await service.start();
+      expect(first.startedFields.single['selectedMap'], {'Proxy': 'Seoul'});
+      expect(first.calls, contains('watchRoute'));
+
+      first.controller.add({'type': 'crash', 'data': 'Core process exited'});
+      final deadline = DateTime.now().add(const Duration(seconds: 2));
+      while ((creations < 2 || service.status.value != CoreStatus.running) &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(replacement.calls, contains('watchRoute'));
+      await service.disposeRuntime();
+    },
+  );
+  test(
+    'non-recoverable permission crash stops without automatic retries',
+    () async {
+      final runtime = TestRuntime();
+      var creations = 0;
+      final service = CoreService(
+        TestProfiles(),
+        settings,
+        runtimeFactory: () {
+          creations++;
+          return runtime;
+        },
+        supportDirectory: () async => directory,
+        recoveryBaseDelay: const Duration(milliseconds: 5),
+      );
+      await service.start();
+      runtime.controller.add({
+        'type': 'crash',
+        'code': 'vpn_permission',
+        'data': 'VPN permission was denied',
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(creations, 1);
+      expect(service.recoveryAttempt.value, 0);
+      expect(service.errorCategory.value, CoreErrorCategory.permission);
+      expect(service.status.value, CoreStatus.failed);
+      await service.disposeRuntime();
+    },
+  );
+  test(
+    'stopping during profile hot-apply cancels stale setupConfig and file write',
+    () async {
+      final runtime = TestRuntime();
+      final profiles = TestProfiles();
+      final service = CoreService(
+        profiles,
+        settings,
+        runtimeFactory: () => runtime,
+        supportDirectory: () async => directory,
+      );
+      await service.start();
+      final configFile = File('${directory.path}/config.yaml');
+      final before = await configFile.readAsString();
+      runtime.calls.clear();
+
+      profiles.content = 'proxies: []\nrules:\n  - DOMAIN,stale.test,DIRECT\n';
+      profiles.readGate = Completer<void>();
+      final reload = service.reload();
+      await Future<void>.delayed(Duration.zero);
+      final stop = service.stop();
+      profiles.readGate!.complete();
+      await Future.wait([reload, stop]);
+
+      expect(runtime.calls, isNot(contains('setupConfig')));
+      expect(await configFile.readAsString(), before);
+      expect(service.status.value, CoreStatus.stopped);
+      await service.disposeRuntime();
+    },
+  );
+  test(
+    'AndroidCoreRuntime sends real SDK int, forwards selectedMap, and fails fast on denied start',
+    () async {
+      const serviceChannel = MethodChannel('com.cloudrift.dclash/service');
+      const coreChannel = MethodChannel('com.cloudrift.dclash/core');
+      Map<String, dynamic>? initArgs;
+      Map<String, dynamic>? syncedState;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(serviceChannel, (call) async {
+        switch (call.method) {
+          case 'init':
+            return '';
+          case 'getSdkInt':
+            return 35;
+          case 'syncState':
+            syncedState = Map<String, dynamic>.from(
+              jsonDecode(call.arguments as String) as Map,
+            );
+            return '';
+          case 'start':
+            final revision = call.arguments as int;
+            scheduleMicrotask(() {
+              final encoded = const StandardMethodCodec().encodeMethodCall(
+                MethodCall('stopped', revision),
+              );
+              messenger.handlePlatformMessage(
+                serviceChannel.name,
+                encoded,
+                (_) {},
+              );
+            });
+            return true;
+          case 'getRunTime':
+            return 0;
+          case 'shutdown':
+            return true;
+        }
+        return null;
+      });
+      messenger.setMockMethodCallHandler(coreChannel, (call) async {
+        final req =
+            jsonDecode(call.arguments as String) as Map<String, dynamic>;
+        if (req['method'] == 'initClash') {
+          initArgs = Map<String, dynamic>.from(req['arguments'] as Map);
+        }
+        return Uint8List.fromList(
+          utf8.encode(jsonEncode({'id': req['id'], 'result': true})),
+        );
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(serviceChannel, null);
+        messenger.setMockMethodCallHandler(coreChannel, null);
+      });
+
+      final runtime = AndroidCoreRuntime();
+      final crashes = <Map<String, dynamic>>[];
+      final sub = runtime.events.listen((event) {
+        if (event['type'] == 'crash') crashes.add(event);
+      });
+      addTearDown(sub.cancel);
+
+      await runtime.open(directory.path, const {});
+      expect(initArgs?['version'], 35);
+
+      await expectLater(
+        runtime
+            .start({
+              'profileName': 'Demo',
+              'selectedMap': {'Proxy': 'Tokyo'},
+              'tunEnabled': true,
+            })
+            .timeout(const Duration(seconds: 2)),
+        throwsA(
+          isA<CoreException>().having((e) => e.code, 'code', 'vpn_permission'),
+        ),
+      );
+      expect(syncedState?['setupParams']['selected-map'], {'Proxy': 'Tokyo'});
+      expect(crashes, isEmpty);
+      await runtime.close();
+    },
+  );
+  test(
+    'desktop reconciliation applies systemProxy live, hot-reloads config overrides, and restarts only on transport changes',
+    () async {
+      final runtimes = <TestRuntime>[];
+      final service = CoreService(
+        TestProfiles(),
+        settings,
+        runtimeFactory: () {
+          final runtime = TestRuntime();
+          runtimes.add(runtime);
+          return runtime;
+        },
+        supportDirectory: () async => directory,
+        isAndroid: false,
+      );
+      await service.initialize();
+      addTearDown(service.disposeRuntime);
+      await service.start();
+      expect(runtimes, hasLength(1));
+
+      // Tier 1: live desktop systemProxy toggle without setupConfig or restart.
+      runtimes.single.calls.clear();
+      await settings.set('systemProxy', true);
+      await service.reload();
+      expect(runtimes, hasLength(1));
+      expect(runtimes.single.calls, ['systemProxy']);
+
+      // Tier 1: testUrl / testTimeout update live without any RPC or restart.
+      runtimes.single.calls.clear();
+      await settings.set('testTimeout', 3000);
+      await service.reload();
+      expect(runtimes, hasLength(1));
+      expect(runtimes.single.calls, isEmpty);
+
+      // Tier 2: config-only overrides hot-reload via setupConfig without restart.
+      runtimes.single.calls.clear();
+      await settings.set('logLevel', 'debug');
+      await service.reload();
+      expect(runtimes, hasLength(1));
+      expect(runtimes.single.calls, contains('setupConfig'));
+      expect(runtimes.single.calls, isNot(contains('open')));
+
+      // Tier 3: mixedPort / tunEnabled triggers a full restart.
+      await settings.set('mixedPort', 7891);
+      await service.reload();
+      expect(runtimes, hasLength(2));
+      expect(runtimes.last.calls, containsAllInOrder(['open', 'start']));
+    },
+  );
+  test('Android systemProxy change triggers a full VPN restart', () async {
+    final runtimes = <TestRuntime>[];
+    final service = CoreService(
+      TestProfiles(),
+      settings,
+      runtimeFactory: () {
+        final runtime = TestRuntime();
+        runtimes.add(runtime);
+        return runtime;
+      },
+      supportDirectory: () async => directory,
+      isAndroid: true,
+    );
+    await service.initialize();
+    addTearDown(service.disposeRuntime);
+    await service.start();
+    expect(runtimes, hasLength(1));
+
+    await settings.set('systemProxy', true);
+    await service.reload();
+    expect(runtimes, hasLength(2));
+    expect(runtimes.first.calls, isNot(contains('systemProxy')));
+    expect(runtimes.last.calls, containsAllInOrder(['open', 'start']));
+  });
+  test(
+    'batched event window coalesces high-frequency log bursts into one UI refresh',
+    () async {
+      final runtime = TestRuntime();
+      final service = CoreService(
+        TestProfiles(),
+        settings,
+        runtimeFactory: () => runtime,
+        supportDirectory: () async => directory,
+        eventBatchWindow: const Duration(milliseconds: 30),
+      );
+      await service.initialize();
+      addTearDown(service.disposeRuntime);
+      await service.start();
+
+      var notifications = 0;
+      final sub = service.logs.listen((_) => notifications++);
+      addTearDown(sub.cancel);
+
+      for (var i = 0; i < 60; i++) {
+        runtime.controller.add({
+          'type': 'log',
+          'data': {'Payload': 'burst $i'},
+        });
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(notifications, 1);
+      expect(service.logs, hasLength(60));
+    },
+  );
+  test('removing a profile prunes its stale proxy selections', () async {
+    final profiles = TestProfiles();
+    const kept = ClashProfile(
+      id: 'kept',
+      name: 'Kept',
+      source: ProfileSource.custom,
+      path: 'kept.yaml',
+    );
+    const deleted = ClashProfile(
+      id: 'deleted',
+      name: 'Deleted',
+      source: ProfileSource.custom,
+      path: 'deleted.yaml',
+    );
+    profiles.profiles.assignAll([kept, deleted]);
+    profiles.current = kept;
+    await settings.set(
+      'proxySelections',
+      jsonEncode({
+        'kept': {'Proxy': 'Tokyo'},
+        'deleted': {'Proxy': 'Seoul'},
+      }),
+    );
+
+    final service = CoreService(
+      profiles,
+      settings,
+      runtimeFactory: () => TestRuntime(),
+      supportDirectory: () async => directory,
+    );
+    await service.initialize();
+    addTearDown(service.disposeRuntime);
+
+    profiles.profiles.assignAll([kept]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final saved =
+        jsonDecode(settings.fields['proxySelections'] as String) as Map;
+    expect(saved.containsKey('deleted'), isFalse);
+    expect(saved['kept'], {'Proxy': 'Tokyo'});
+  });
 }

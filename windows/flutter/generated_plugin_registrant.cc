@@ -16,7 +16,6 @@
 #include <screen_retriever_windows/screen_retriever_windows_plugin_c_api.h>
 #include <tray/tray_plugin_c_api.h>
 #include <url_launcher_windows/url_launcher_windows.h>
-#include <wifi_ssid/wifi_ssid_plugin_c_api.h>
 #include <window/window_plugin_c_api.h>
 
 void RegisterPlugins(flutter::PluginRegistry* registry) {
@@ -40,8 +39,6 @@ void RegisterPlugins(flutter::PluginRegistry* registry) {
       registry->GetRegistrarForPlugin("TrayPluginCApi"));
   UrlLauncherWindowsRegisterWithRegistrar(
       registry->GetRegistrarForPlugin("UrlLauncherWindows"));
-  WifiSsidPluginCApiRegisterWithRegistrar(
-      registry->GetRegistrarForPlugin("WifiSsidPluginCApi"));
   WindowPluginCApiRegisterWithRegistrar(
       registry->GetRegistrarForPlugin("WindowPluginCApi"));
 }

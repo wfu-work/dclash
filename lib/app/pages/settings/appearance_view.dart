@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -75,6 +77,28 @@ class AppearanceView extends GetView<SettingsController> {
             child: Obx(
               () => Column(
                 children: [
+                  if (!Platform.isAndroid && !Platform.isIOS)
+                    AppSettingsRow(
+                      key: const ValueKey('floatingCardLayoutRow'),
+                      title: 'floatingCardLayout'.tr,
+                      subtitle: 'floatingCardLayoutHint'.tr,
+                      icon: AppIcons.dashboardLayout,
+                      trailing: AppSwitch(
+                        key: const ValueKey('floatingCardLayoutSwitch'),
+                        value:
+                            controller.settings.fields['floatingCardLayout'] !=
+                            false,
+                        onChanged: (value) =>
+                            _set(context, 'floatingCardLayout', value),
+                      ),
+                    ),
+                  _MotionPreferenceRow(
+                    value: AppMotionMode.fromValue(
+                      controller.settings.fields['motionPreference'],
+                    ),
+                    onChanged: (mode) =>
+                        _set(context, 'motionPreference', mode.value),
+                  ),
                   AppSettingsRow(
                     title: 'pureBlack'.tr,
                     subtitle: 'pureBlackHint'.tr,
@@ -134,5 +158,105 @@ class AppearanceView extends GetView<SettingsController> {
     } on Object catch (error) {
       if (context.mounted) showAppError(context, error);
     }
+  }
+}
+
+class _MotionPreferenceRow extends StatelessWidget {
+  const _MotionPreferenceRow({required this.value, required this.onChanged});
+
+  final AppMotionMode value;
+  final ValueChanged<AppMotionMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final options = [
+      AppSegmentOption(
+        key: const ValueKey('motionOption:system'),
+        value: AppMotionMode.system,
+        label: 'motionSystem'.tr,
+      ),
+      AppSegmentOption(
+        key: const ValueKey('motionOption:full'),
+        value: AppMotionMode.full,
+        label: 'motionFull'.tr,
+      ),
+      AppSegmentOption(
+        key: const ValueKey('motionOption:reduced'),
+        value: AppMotionMode.reduced,
+        label: 'motionReduced'.tr,
+      ),
+    ];
+    final control = AppSlidingSegmentedControl<AppMotionMode>(
+      key: const ValueKey('motionPreferenceControl'),
+      options: options,
+      value: value,
+      onChanged: onChanged,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final enlarged = MediaQuery.textScalerOf(context).scale(14) > 18;
+        final inline = constraints.maxWidth >= 520 && !enlarged;
+        final title = Text(
+          'motionPreference'.tr,
+          style: theme.textTheme.bodyMedium,
+        );
+        final subtitle = Text(
+          'motionPreferenceHint'.tr,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: colors.onSurfaceVariant,
+          ),
+        );
+        return Padding(
+          key: const ValueKey('motionPreferenceRow'),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+          child: inline
+              ? Row(
+                  children: [
+                    const AppIcon(AppIcons.sliders, size: 20),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [title, const SizedBox(height: 2), subtitle],
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    SizedBox(width: 240, child: control),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.only(top: 2),
+                          child: AppIcon(AppIcons.sliders, size: 20),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              title,
+                              const SizedBox(height: 2),
+                              subtitle,
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    control,
+                  ],
+                ),
+        );
+      },
+    );
   }
 }

@@ -113,8 +113,16 @@ fn invoking_owner() -> Result<Owner> {
     Ok(Owner { uid, gid })
 }
 
+fn system_binary(candidates: &[&str]) -> &str {
+    candidates
+        .iter()
+        .copied()
+        .find(|path| Path::new(path).is_file())
+        .unwrap_or(candidates[0])
+}
+
 fn invoking_gid(uid: u32) -> Result<String> {
-    let output = Command::new("id")
+    let output = Command::new(system_binary(&["/usr/bin/id", "/bin/id"]))
         .args(["-g", &uid.to_string()])
         .output()
         .context("query the invoking user")?;
@@ -183,8 +191,10 @@ fn ensure_root_owned(executable: &Path) -> Result<()> {
         .parent()
         .context("helper executable has no parent directory")?;
     for path in [executable, directory] {
-        let metadata = fs::metadata(path).with_context(|| format!("inspect {}", path.display()))?;
-        if metadata.uid() != 0 || metadata.mode() & 0o022 != 0 {
+        let metadata =
+            fs::symlink_metadata(path).with_context(|| format!("inspect {}", path.display()))?;
+        if metadata.file_type().is_symlink() || metadata.uid() != 0 || metadata.mode() & 0o022 != 0
+        {
             bail!(
                 "{} must be owned by root and not writable by group or others to run as a service; \
                  install the package instead of running an unpacked bundle",
@@ -246,7 +256,7 @@ fn uninstall_service() -> Result<()> {
 /// A package removal runs this twice, so the second `disable` reporting a unit
 /// that is already gone is expected rather than something to print.
 fn silence_systemctl(arguments: &[&str]) {
-    let _ = Command::new("systemctl")
+    let _ = Command::new(system_binary(&["/usr/bin/systemctl", "/bin/systemctl"]))
         .args(arguments)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -254,7 +264,7 @@ fn silence_systemctl(arguments: &[&str]) {
 }
 
 fn run_systemctl(arguments: &[&str]) -> Result<()> {
-    let status = Command::new("systemctl")
+    let status = Command::new(system_binary(&["/usr/bin/systemctl", "/bin/systemctl"]))
         .args(arguments)
         .status()
         .with_context(|| format!("run systemctl {}", arguments.join(" ")))?;

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -316,5 +317,5 @@ class _DelaySparkline extends CustomPainter {
 
   @override
   bool shouldRepaint(_DelaySparkline old) =>
-      old.values != values || old.color != color;
+      old.color != color || !listEquals(old.values, values);
 }

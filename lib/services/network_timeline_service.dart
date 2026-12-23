@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,6 +9,7 @@ import '../domains/clash_connection.dart';
 import '../domains/diagnostic_privacy.dart';
 import '../domains/network_health.dart';
 import '../domains/network_timeline.dart';
+import '../storage/local_json_store.dart';
 import 'core_service.dart';
 import 'health_history_service.dart';
 import 'settings_service.dart';
@@ -22,18 +24,23 @@ class NetworkTimelineService extends GetxService {
     this.traffic, {
     this.memoryOnly = false,
     this.preferences,
+    this.directory,
+    this.store,
     DateTime Function()? clock,
     this.maxEntries = 300,
     this.retention = const Duration(days: 14),
   }) : _clock = clock ?? DateTime.now;
 
   static const storageKey = 'cloudrift.network-timeline.v1';
+  static const storageFilename = 'network_timeline.v1.json';
   final CoreService core;
   final SettingsService settings;
   final HealthHistoryService health;
   final TrafficStatisticsService traffic;
   final bool memoryOnly;
   final SharedPreferences? preferences;
+  final Directory? directory;
+  final LocalJsonStore? store;
   final DateTime Function() _clock;
   final int maxEntries;
   final Duration retention;
@@ -42,26 +49,38 @@ class NetworkTimelineService extends GetxService {
   final _knownReports = <String>{};
   final _knownLogs = <String>{};
   CoreLog? _lastProcessedLog;
-  SharedPreferences? _preferences;
+  LocalJsonStore? _store;
   Future<void> _writes = Future.value();
   String _status = '';
   String _error = '';
   String _settingsFingerprint = '';
   int? _routeEpoch, _routePicks;
+  int? _lastRetentionDays;
+  int? _cachedStoredBytes;
   bool _trafficSaveError = false;
   bool _initialized = false;
+  bool _closed = false;
 
   Future<void> initialize() async {
     if (_initialized) return;
     _initialized = true;
+    _store = resolveLocalJsonStore(
+      memoryOnly: memoryOnly,
+      filename: storageFilename,
+      legacyKey: storageKey,
+      directory: directory,
+      preferences: preferences,
+      store: store,
+    );
     if (!memoryOnly) {
-      _preferences = preferences ?? await SharedPreferences.getInstance();
-      _restore(_preferences!.getString(storageKey));
+      _restore(await _store!.read());
     }
     _prune();
     _status = core.status.value.name;
     _error = core.error.value ?? '';
     _settingsFingerprint = _fingerprint();
+    _lastRetentionDays =
+        settings.fields['historyRetentionDays'] as int? ?? retention.inDays;
     _routeEpoch = core.routeState['core-epoch'] as int?;
     _routePicks = core.routeState['picks-version'] as int?;
     _trafficSaveError = traffic.saveError.value;
@@ -74,8 +93,11 @@ class NetworkTimelineService extends GetxService {
     _workers.add(
       ever(settings.fields, (_) {
         _onSettings();
-        _prune();
-        _schedulePersist();
+        final days =
+            settings.fields['historyRetentionDays'] as int? ?? retention.inDays;
+        if (days == _lastRetentionDays) return;
+        _lastRetentionDays = days;
+        if (_prune()) _schedulePersist();
       }),
     );
     _workers.add(ever(health.entries, (_) => _onHealthReports()));
@@ -282,18 +304,22 @@ class NetworkTimelineService extends GetxService {
     );
     entries.insert(0, event);
     _prune();
+    _cachedStoredBytes = null;
     _schedulePersist();
   }
 
-  int get storedBytes =>
-      utf8.encode(jsonEncode(entries.map((e) => e.toMap()).toList())).length;
+  int get storedBytes => _cachedStoredBytes ??= utf8
+      .encode(jsonEncode(entries.map((e) => e.toMap()).toList()))
+      .length;
 
   Future<void> clear() async {
     entries.clear();
+    _cachedStoredBytes = null;
     await _persist();
   }
 
-  void _prune() {
+  bool _prune() {
+    final before = entries.length;
     final cutoff = _clock().toUtc().subtract(
       Duration(
         days:
@@ -305,6 +331,9 @@ class NetworkTimelineService extends GetxService {
     if (entries.length > maxEntries) {
       entries.removeRange(maxEntries, entries.length);
     }
+    final changed = entries.length != before;
+    if (changed) _cachedStoredBytes = null;
+    return changed;
   }
 
   void _restore(String? raw) {
@@ -321,6 +350,7 @@ class NetworkTimelineService extends GetxService {
           // One corrupt historical event must not block the timeline.
         }
       }
+      _cachedStoredBytes = null;
     } on FormatException {
       // Keep a malformed payload untouched until the next valid write.
     }
@@ -328,6 +358,7 @@ class NetworkTimelineService extends GetxService {
 
   Timer? _saveTimer;
   void _schedulePersist() {
+    if (_closed) return;
     _saveTimer ??= Timer(const Duration(seconds: 2), () {
       _saveTimer = null;
       unawaited(_persist().catchError((Object _) {}));
@@ -336,13 +367,13 @@ class NetworkTimelineService extends GetxService {
 
   Future<void> _persist() {
     final write = _writes.then((_) async {
+      final encoded = jsonEncode(
+        entries.map((event) => event.toMap()).toList(),
+      );
       if (!memoryOnly) {
-        final saved = await _preferences!.setString(
-          storageKey,
-          jsonEncode(entries.map((event) => event.toMap()).toList()),
-        );
-        if (!saved) throw StateError('Could not save network timeline');
+        await _store!.write(encoded);
       }
+      _cachedStoredBytes = utf8.encode(encoded).length;
     });
     _writes = write.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return write;
@@ -356,7 +387,10 @@ class NetworkTimelineService extends GetxService {
 
   @override
   void onClose() {
+    if (_closed) return;
+    _closed = true;
     _saveTimer?.cancel();
+    _saveTimer = null;
     for (final worker in _workers) {
       worker.dispose();
     }

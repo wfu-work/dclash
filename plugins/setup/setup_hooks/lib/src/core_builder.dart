@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:code_assets/code_assets.dart';
@@ -14,9 +15,33 @@ typedef CoreBuildFunction = Future<BuildReport> Function(BuildRequest request);
 
 final _log = Logger('setup_hooks');
 
-/// CI sets `build_assets: false` for `flutter test`; no test loads the Core.
-bool buildsAssets(BuildInput input) =>
-    input.userDefines['build_assets'] != false;
+/// Path to the lock-managed hook override file written by `tool/test.dart` and
+/// `tool/build.dart` so commands never rewrite git-tracked `pubspec.yaml`.
+String hookOverridesPath(String rootDir) =>
+    p.join(rootDir, '.dart_tool', 'dclash_hook_overrides.json');
+
+Map<String, Object?>? readHookOverrides(String rootDir, String packageName) {
+  final file = File(hookOverridesPath(rootDir));
+  if (!file.existsSync()) return null;
+  final decoded = jsonDecode(file.readAsStringSync());
+  if (decoded is! Map) return null;
+  final scoped = decoded[packageName];
+  if (scoped is Map) {
+    return scoped.map((key, value) => MapEntry('$key', value));
+  }
+  return decoded.map((key, value) => MapEntry('$key', value));
+}
+
+/// CI and `tool/test.dart` disable native builds via `build_assets: false`
+/// (either in `pubspec.yaml` user-defines or `.dart_tool/dclash_hook_overrides.json`).
+bool buildsAssets(BuildInput input, {String? rootDir}) {
+  if (input.userDefines['build_assets'] == false) return false;
+  if (rootDir != null) {
+    final overrides = readHookOverrides(rootDir, 'setup');
+    if (overrides != null && overrides['build_assets'] == false) return false;
+  }
+  return true;
+}
 
 final class CoreBuilder implements Builder {
   const CoreBuilder({
@@ -46,6 +71,7 @@ final class CoreBuilder implements Builder {
     required BuildOutputBuilder output,
   }) async {
     final BuildReport report;
+    String? rootDir;
     try {
       if (!buildsAssets(input)) {
         initLogging(logFile: hookLogPath(repositoryRoot(input)));
@@ -57,7 +83,18 @@ final class CoreBuilder implements Builder {
       }
       final request = requestFor(input);
       if (request == null) return;
-      initLogging(logFile: hookLogPath(request.rootDir));
+      rootDir = request.rootDir;
+      final overridesFile = File(hookOverridesPath(rootDir));
+      output.dependencies.add(overridesFile.uri);
+      if (!buildsAssets(input, rootDir: rootDir)) {
+        initLogging(logFile: hookLogPath(rootDir));
+        _log.info(
+          '=== ${DateTime.now().toIso8601String()} skipped: '
+          'hook-override build_assets=false pid $pid',
+        );
+        return;
+      }
+      initLogging(logFile: hookLogPath(rootDir));
       _log.info(
         '=== ${DateTime.now().toIso8601String()} ${request.target} pid $pid',
       );

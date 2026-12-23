@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:get/get.dart';
 
+import '../../../platform/port_conflict.dart';
 import '../../../services/core_service.dart';
 import '../../../services/profile_service.dart';
 import '../../../services/settings_service.dart';
@@ -68,6 +69,23 @@ class DashboardController extends GetxController {
       throw StateError('addProfileHint'.tr);
     }
     await core.toggle();
+  }
+
+  Future<void> retryConnect() async {
+    if (profiles.active == null) {
+      throw StateError('addProfileHint'.tr);
+    }
+    await core.start();
+  }
+
+  Future<void> switchConflictPort(
+    PortConflictInfo conflict,
+    int newPort,
+  ) async {
+    if (profiles.active == null) {
+      throw StateError('addProfileHint'.tr);
+    }
+    await core.switchPortAndReconnect(conflict, newPort);
   }
 
   Future<void> changeSetting(String key, dynamic value) async {

@@ -153,7 +153,16 @@ void main() {
       ]);
       core.connections.assignAll([connection(id: 'one')]);
       await tester.pumpWidget(app(const ToolsView()));
-      await tap(tester, find.byKey(const ValueKey('toolsNodeQualityCard_1')));
+      final trafficCardBefore = tester.element(
+        find.byKey(const ValueKey('toolsTrafficCard')),
+      );
+      traffic.revision.value++;
+      await tester.pump();
+      expect(
+        tester.element(find.byKey(const ValueKey('toolsTrafficCard'))),
+        same(trafficCardBefore),
+      );
+      await tap(tester, find.byKey(const ValueKey('toolsNodeQualityCard')));
       expect(find.byType(NodeQualityView), findsOneWidget);
       await tap(tester, find.byTooltip('Back'));
       await tap(tester, find.byKey(const ValueKey('toolsDnsObservatoryCard')));

@@ -1,6 +1,6 @@
-import 'dart:convert';
 import 'dart:io';
 
+import 'android_artifact_naming.dart';
 import 'verify_macos_bundle.dart';
 import 'flutter_command.dart' as flutter_command;
 
@@ -18,8 +18,8 @@ Future<void> main(List<String> arguments) async {
   await buildFlutter(arguments.first, arguments.skip(1).toList());
 }
 
-/// Passes an optional isolated Cargo home through the native hook's explicit
-/// configuration. Native hook processes strip arbitrary environment variables.
+/// Passes an optional isolated Cargo home through a lock-managed override file
+/// under `.dart_tool/` so git-tracked `pubspec.yaml` is never rewritten.
 Future<void> buildFlutter(String target, List<String> arguments) async {
   const option = '--isolated-cargo-home=';
   final cargoOptions = arguments.where((value) => value.startsWith(option));
@@ -30,9 +30,7 @@ Future<void> buildFlutter(String target, List<String> arguments) async {
   final flutterArguments = arguments
       .where((value) => !value.startsWith(option))
       .toList();
-  final pubspec = File('pubspec.yaml');
-  final original = await pubspec.readAsString();
-  var configured = original;
+  Map<String, Object?>? hookOverrides;
   if (cargoOption != null) {
     final path = cargoOption.substring(option.length);
     if (path.isEmpty) {
@@ -40,32 +38,21 @@ Future<void> buildFlutter(String target, List<String> arguments) async {
     }
     final cargoHome = Directory(path).absolute;
     await cargoHome.create(recursive: true);
-    final section = RegExp(r'^    rust_api:\r?$', multiLine: true);
-    if (section.allMatches(original).length != 1 ||
-        RegExp(
-          r'^      cargo_(home|isolated):',
-          multiLine: true,
-        ).hasMatch(original)) {
-      throw StateError('Expected one unconfigured rust_api hook section.');
-    }
-    configured = original.replaceFirst(
-      section,
-      '    rust_api:\n'
-      '      cargo_home: ${jsonEncode(cargoHome.uri.toString())}\n'
-      '      cargo_isolated: true',
-    );
+    hookOverrides = {
+      'rust_api': {
+        'cargo_home': cargoHome.uri.toString(),
+        'cargo_isolated': true,
+      },
+    };
   }
-  try {
-    if (configured != original) await pubspec.writeAsString(configured);
-    exitCode = await flutter_command.runFlutter([
-      'build',
-      target,
-      ...flutterArguments,
-    ]);
-    if (exitCode == 0 && target == 'macos') {
-      await verifyBuiltMacOSBundle(flutterArguments);
-    }
-  } finally {
-    if (configured != original) await pubspec.writeAsString(original);
+  exitCode = await flutter_command.runFlutter([
+    'build',
+    target,
+    ...flutterArguments,
+  ], hookOverrides: hookOverrides);
+  if (exitCode == 0 && target == 'macos') {
+    await verifyBuiltMacOSBundle(flutterArguments);
+  } else if (exitCode == 0 && (target == 'apk' || target == 'appbundle')) {
+    await renameBuiltAndroidArtifacts(target, flutterArguments);
   }
 }

@@ -298,7 +298,8 @@ func TestProviderPathsCannotEscape(t *testing.T) {
 }
 
 func TestHandleValidateConfigAcceptsAValidFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
+	home := withConfigHome(t)
+	path := filepath.Join(home, "config.yaml")
 	if err := os.WriteFile(path, []byte("mixed-port: 7890\n"), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -317,7 +318,8 @@ func TestHandleDecryptConfigReadsAnAgeEncryptedFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encrypt config: %v", err)
 	}
-	path := filepath.Join(t.TempDir(), "config.yaml")
+	home := withConfigHome(t)
+	path := filepath.Join(home, "config.yaml")
 	if err := os.WriteFile(path, encrypted, 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}

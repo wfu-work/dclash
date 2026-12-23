@@ -11,10 +11,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _Preferences implements SharedPreferences {
   String? stored;
   bool failNext = false;
+  int writes = 0;
   @override
   String? getString(String key) => stored;
   @override
   Future<bool> setString(String key, String value) async {
+    writes++;
     if (failNext) {
       failNext = false;
       return false;
@@ -195,6 +197,29 @@ void main() {
       expect(quality.summaries(const Duration(days: 1)).single.lastDelay, 42);
       await quality.flush();
       expect(preferences.stored, isNotNull);
+    },
+  );
+
+  test(
+    'unrelated settings changes do not bump revision or rewrite node quality',
+    () async {
+      final preferences = _Preferences();
+      quality.onClose();
+      quality = NodeQualityService(
+        core,
+        preferences: preferences,
+        clock: () => now,
+      );
+      await quality.initialize();
+      core.delays['Tokyo'] = 42;
+      await quality.flush();
+      final revBefore = quality.revision.value;
+      final writesBefore = preferences.writes;
+      await core.settings.set('windowWidth', 1180);
+      await core.settings.set('themeMode', 'dark');
+      await Future<void>.delayed(Duration.zero);
+      expect(quality.revision.value, revBefore);
+      expect(preferences.writes, writesBefore);
     },
   );
 }

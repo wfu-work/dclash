@@ -193,6 +193,7 @@ void main() {
 
         expect(seen?.target, Target.linuxAmd64);
         expect(BuildOutput(output.json).dependencies, [
+          Uri.file(hookOverridesPath(repository.path)),
           Uri.file(goFile),
           Uri.directory(coreDir),
         ]);
@@ -244,6 +245,41 @@ void main() {
       ).readAsStringSync();
       expect(log, contains('skipped: user-define build_assets=false'));
     });
+
+    test(
+      'skips the build when the local hook override file asks for it',
+      () async {
+        final overrideFile = File(hookOverridesPath(repository.path));
+        overrideFile.parent.createSync(recursive: true);
+        overrideFile.writeAsStringSync('{"setup":{"build_assets":false}}');
+
+        var built = false;
+        final builder = CoreBuilder(
+          build: (_) async {
+            built = true;
+            throw StateError('unreachable');
+          },
+        );
+        final output = BuildOutputBuilder();
+
+        await builder.run(
+          input: buildInput(os: OS.linux, architecture: Architecture.x64),
+          output: output,
+        );
+
+        expect(built, isFalse);
+        expect(BuildOutput(output.json).dependencies, [overrideFile.uri]);
+        final log = File(
+          p.join(
+            repository.path,
+            '.dart_tool',
+            'setup_build_cache',
+            'hook.log',
+          ),
+        ).readAsStringSync();
+        expect(log, contains('skipped: hook-override build_assets=false'));
+      },
+    );
 
     test('builds when the user-define holds any other value', () {
       const builder = CoreBuilder();

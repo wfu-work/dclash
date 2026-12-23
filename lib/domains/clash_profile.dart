@@ -30,6 +30,13 @@ class ClashProfile {
   final List<String> standardRules;
   final String? matchTarget;
   int get used => upload + download;
+
+  /// Normalizes Unix-epoch (`<= 0`) timestamps sent by subscription servers
+  /// that use `expire=0` to represent permanent / non-expiring plans.
+  static DateTime? normalizeExpiresAt(DateTime? value) =>
+      value == null || value.millisecondsSinceEpoch <= 0 ? null : value;
+
+  DateTime? get effectiveExpiresAt => normalizeExpiresAt(expiresAt);
   ClashProfile copyWith({
     String? name,
     String? url,
@@ -106,7 +113,9 @@ class ClashProfile {
       upload: (json['upload'] as num?)?.toInt() ?? 0,
       download: (json['download'] as num?)?.toInt() ?? 0,
       total: (json['total'] as num?)?.toInt() ?? 0,
-      expiresAt: DateTime.tryParse(json['expiresAt'] as String? ?? ''),
+      expiresAt: normalizeExpiresAt(
+        DateTime.tryParse(json['expiresAt'] as String? ?? ''),
+      ),
       autoUpdateHours: (json['autoUpdateHours'] as num?)?.toInt() ?? 24,
       script: json['script'] as String? ?? '',
       sharedScriptIds: rawSelection == null
@@ -142,4 +151,57 @@ class ClashProfile {
     }
     return _normalizeSharedScriptIds(List<String>.from(value))!;
   }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ClashProfile &&
+      other.id == id &&
+      other.name == name &&
+      other.source == source &&
+      other.path == path &&
+      other.url == url &&
+      other.updatedAt == updatedAt &&
+      other.upload == upload &&
+      other.download == download &&
+      other.total == total &&
+      other.expiresAt == expiresAt &&
+      other.autoUpdateHours == autoUpdateHours &&
+      other.script == script &&
+      other.matchTarget == matchTarget &&
+      _nullableListEquals(other.sharedScriptIds, sharedScriptIds) &&
+      _listEquals(other.standardRules, standardRules);
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    name,
+    source,
+    path,
+    url,
+    updatedAt,
+    upload,
+    download,
+    total,
+    expiresAt,
+    autoUpdateHours,
+    script,
+    matchTarget,
+    sharedScriptIds == null ? null : Object.hashAll(sharedScriptIds!),
+    Object.hashAll(standardRules),
+  );
+}
+
+bool _nullableListEquals(List<String>? a, List<String>? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null) return false;
+  return _listEquals(a, b);
+}
+
+bool _listEquals(List<String> a, List<String> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }

@@ -40,6 +40,7 @@ endif
 DEVICE ?=
 CARGO_HOME ?= .dart_tool/cargo-home
 ANDROID_TARGET_PLATFORM ?= android-arm64
+ANDROID_SYMBOLS_DIR ?= build/symbols/android
 TEST_CONCURRENCY ?= 2
 TEST_ARGS ?=
 RUN_ARGS ?=
@@ -94,7 +95,8 @@ FLUTTER_RUN = $(FLUTTER_PATH) $(FLUTTER_ENV) "$(DART)" tool/flutter_command.dart
 
 .DEFAULT_GOAL := help
 .PHONY: help require-flutter get run preview dev doctor analyze format test check clean \
-	icons core apk apk-debug apk-preview macos macos-release macos-preview linux windows windows-run windows-release \
+	icons core android-signing-init apk apk-debug apk-release apk-release-universal aab-release verify-apk apk-preview \
+	macos macos-release macos-preview linux windows windows-run windows-release \
 	windows-run-release windows-nsis windows-package dmg verify-macos
 
 ifeq ($(OS),Windows_NT)
@@ -109,7 +111,7 @@ require-flutter:
 	exit 127
 endif
 
-get run preview dev doctor analyze format test clean icons core apk apk-debug apk-preview macos macos-release macos-preview linux windows windows-run windows-release dmg verify-macos: require-flutter
+get run preview dev doctor analyze format test clean icons core apk apk-debug apk-release apk-release-universal aab-release apk-preview macos macos-release macos-preview linux windows windows-run windows-release dmg verify-macos: require-flutter
 
 ifeq ($(OS),Windows_NT)
 help: ## 显示命令说明（直接执行 make 也会显示）
@@ -177,10 +179,35 @@ icons: ## 生成 dclash 各平台应用图标
 core: ## 构建 Go / mihomo sidecar
 	"$(DART)" tool/build_core.dart
 
-apk: apk-debug ## 构建 Android ARM64 Debug APK（默认不接管网络）
+android-signing-init: ## 初始化本地 Android Release 签名密钥与 android/key.properties
+	"$(DART)" tool/init_android_signing.dart
+
+apk: apk-release ## 构建已签名且开启代码混淆的 Android Release APK
 
 apk-debug: ## 构建 Android Debug APK；使用隔离 Cargo home
 	$(FLUTTER_PATH) $(FLUTTER_ENV) "$(DART)" tool/build.dart apk $(CARGO_ARG) --debug --no-pub --target-platform=$(ANDROID_TARGET_PLATFORM) --split-per-abi $(PREVIEW_ARG)
+
+apk-release: ## 构建已签名、R8 + Dart 混淆并剥离符号表的 Android Release APK（分 ABI）
+	$(FLUTTER_PATH) $(FLUTTER_ENV) "$(DART)" tool/build.dart apk $(CARGO_ARG) --release --obfuscate --split-debug-info="$(ANDROID_SYMBOLS_DIR)" --no-pub --target-platform=$(ANDROID_TARGET_PLATFORM) --split-per-abi $(PREVIEW_ARG)
+
+apk-release-universal: ## 构建已签名且混淆的 Android 通用 Release APK（不拆 ABI）
+	$(FLUTTER_PATH) $(FLUTTER_ENV) "$(DART)" tool/build.dart apk $(CARGO_ARG) --release --obfuscate --split-debug-info="$(ANDROID_SYMBOLS_DIR)" --no-pub --target-platform=$(ANDROID_TARGET_PLATFORM) $(PREVIEW_ARG)
+
+aab-release: ## 构建已签名且混淆的 Android App Bundle (.aab)
+	$(FLUTTER_PATH) $(FLUTTER_ENV) "$(DART)" tool/build.dart appbundle $(CARGO_ARG) --release --obfuscate --split-debug-info="$(ANDROID_SYMBOLS_DIR)" --no-pub --target-platform=$(ANDROID_TARGET_PLATFORM) $(PREVIEW_ARG)
+
+verify-apk: ## 使用 apksigner 校验 Release APK 签名完整性
+	@apksigner_bin="$$(ls -1d "$${ANDROID_HOME:-$$HOME/Documents/applications/android/sdk}"/build-tools/*/apksigner "$${HOME}/Library/Android/sdk"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1)"; \
+	if [ -z "$$apksigner_bin" ]; then printf '未找到 apksigner，请配置 ANDROID_HOME。\n' >&2; exit 1; fi; \
+	found=0; \
+	for apk_file in build/app/outputs/flutter-apk/dclash-*-android-*.apk build/app/outputs/flutter-apk/*-release.apk; do \
+		[ -f "$$apk_file" ] || continue; \
+		case "$$apk_file" in *-debug.apk|*-profile.apk) continue ;; esac; \
+		found=1; \
+		printf 'Verifying %s\n' "$$apk_file"; \
+		"$$apksigner_bin" verify --verbose --print-certs "$$apk_file"; \
+	done; \
+	if [ "$$found" -eq 0 ]; then printf '未找到 Release APK，请先执行 make apk-release。\n' >&2; exit 1; fi
 
 apk-preview: ## 构建带 DC_PREVIEW=true 的 Android 预览 APK
 	$(MAKE) apk-debug PREVIEW=true

@@ -42,10 +42,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.cloudrift.dclash"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -59,12 +56,22 @@ android {
                 storePassword = requireNotNull(releaseStorePassword)
                 keyAlias = requireNotNull(releaseKeyAlias)
                 keyPassword = requireNotNull(releaseKeyPassword)
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
 
     buildTypes {
         release {
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             when {
                 releaseSigningConfigured -> signingConfig = signingConfigs.getByName("release")
                 allowDebugReleaseSigning -> signingConfig = signingConfigs.getByName("debug")
@@ -74,12 +81,16 @@ android {
 }
 
 tasks.configureEach {
-    if (name == "assembleRelease" || name == "bundleRelease") {
+    val isReleasePackageTask = name == "assembleRelease" ||
+        name == "bundleRelease" ||
+        (name.startsWith("package") && name.endsWith("Release"))
+    if (isReleasePackageTask) {
         doFirst {
             if (!releaseSigningConfigured && !allowDebugReleaseSigning) {
                 throw GradleException(
-                    "Release signing is not configured. Provide key.properties or " +
-                        "ANDROID_KEYSTORE_FILE/ANDROID_KEYSTORE_PASSWORD/ANDROID_KEY_ALIAS/ANDROID_KEY_PASSWORD. " +
+                    "Release signing is not configured. Run `make android-signing-init` or provide " +
+                        "android/key.properties / ANDROID_KEYSTORE_FILE, ANDROID_KEYSTORE_PASSWORD, " +
+                        "ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD. " +
                         "Use -PallowDebugSigning=true only for local non-distributable builds.",
                 )
             }
@@ -106,5 +117,4 @@ dependencies {
     implementation(project(":core"))
     implementation(libs.core.splashscreen)
     implementation(libs.gson)
-    implementation(libs.smali.dexlib2) { exclude(group = "com.google.guava", module = "guava") }
 }

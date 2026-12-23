@@ -17,6 +17,7 @@ File _resolveSource(String relativePath) {
 void main() {
   late String titleViewSource;
   late String statusItemSource;
+  late String pluginSource;
 
   setUpAll(() {
     titleViewSource = _resolveSource(
@@ -24,6 +25,9 @@ void main() {
     ).readAsStringSync();
     statusItemSource = _resolveSource(
       'macos/tray/Sources/tray/TrayStatusItem.swift',
+    ).readAsStringSync();
+    pluginSource = _resolveSource(
+      'macos/tray/Sources/tray/TrayPlugin.swift',
     ).readAsStringSync();
   });
 
@@ -70,4 +74,28 @@ void main() {
     expect(statusItemSource, contains('insertArrangedSubview'));
     expect(statusItemSource, contains('position == "trailing"'));
   });
+
+  test('macOS tray icon preserves non-square bitmap aspect ratio', () {
+    expect(pluginSource, contains('reference.pixelsWide'));
+    expect(pluginSource, contains('reference.pixelsHigh'));
+    expect(pluginSource, contains('targetHeight * aspectRatio'));
+  });
+
+  test('macOS status item centers cleanly without capping icon to 18pt', () {
+    expect(
+      statusItemSource,
+      contains('heightConstraint.priority = .defaultHigh'),
+    );
+    expect(statusItemSource, contains('topAnchor, constant: 1'));
+    expect(statusItemSource, contains('bottomAnchor, constant: -1'));
+  });
+
+  test(
+    'macOS status item tints template icons with full-contrast foreground',
+    () {
+      expect(statusItemSource, contains('viewDidChangeEffectiveAppearance'));
+      expect(statusItemSource, contains('imageView.contentTintColor = .white'));
+      expect(statusItemSource, contains('imageView.contentTintColor = .black'));
+    },
+  );
 }

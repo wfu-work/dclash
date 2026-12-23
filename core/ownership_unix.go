@@ -153,19 +153,65 @@ func reclaimOwnership(homeDir string) {
 	log.Infoln("[APP] reclaimed %d of %d elevated entries under %s", reclaimed, len(targets), homeDir)
 }
 
+func reclaimOwnerFor(homeDir string) (int, int, bool) {
+	if os.Geteuid() != 0 {
+		return 0, 0, false
+	}
+	if realUid != 0 {
+		if !canReclaim(homeDir, realUid) {
+			return 0, 0, false
+		}
+		return realUid, realGid, true
+	}
+	// Under macOS osascript elevation both real and effective UIDs are 0; fall
+	// back to the non-root owner of homeDir so the desktop host can read and
+	// delete private 0600 files created by the elevated Core.
+	if homeDir == "" {
+		return 0, 0, false
+	}
+	info, err := os.Lstat(homeDir)
+	if err != nil || !info.IsDir() {
+		return 0, 0, false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid == 0 {
+		return 0, 0, false
+	}
+	return int(stat.Uid), int(stat.Gid), true
+}
+
 func reclaimDirOwnership(path string) {
 	homeDir, _ := reclaimHomeDir.Load().(string)
-	if !isElevated() || !canReclaim(homeDir, realUid) {
+	uid, gid, ok := reclaimOwnerFor(homeDir)
+	if !ok {
 		return
 	}
 	info, err := os.Lstat(path)
-	if err != nil || !info.IsDir() || !shouldReclaimEntry(info, realUid) {
+	if err != nil || !info.IsDir() || !shouldReclaimEntry(info, uid) {
 		return
 	}
 	stat := info.Sys().(*syscall.Stat_t)
 	target := reclaimTarget{path: path, dev: uint64(stat.Dev), ino: uint64(stat.Ino)}
-	if _, err := reclaimEntry(target, realUid, realGid); err != nil {
+	if _, err := reclaimEntry(target, uid, gid); err != nil {
 		log.Warnln("[APP] reclaim %s: %v", path, err)
+	}
+}
+
+func reclaimFileOwnership(file *os.File) {
+	homeDir, _ := reclaimHomeDir.Load().(string)
+	uid, gid, ok := reclaimOwnerFor(homeDir)
+	if !ok {
+		return
+	}
+	var stat syscall.Stat_t
+	if err := syscall.Fstat(int(file.Fd()), &stat); err != nil {
+		return
+	}
+	if !isReclaimableStat(&stat, uid) {
+		return
+	}
+	if err := syscall.Fchown(int(file.Fd()), uid, gid); err != nil {
+		log.Warnln("[APP] reclaim %s: %v", file.Name(), err)
 	}
 }
 

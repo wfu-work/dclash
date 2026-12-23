@@ -17,7 +17,6 @@ import screen_retriever_macos
 import shared_preferences_foundation
 import tray
 import url_launcher_macos
-import wifi_ssid
 import window
 
 func RegisterGeneratedPlugins(registry: FlutterPluginRegistry) {
@@ -33,6 +32,5 @@ func RegisterGeneratedPlugins(registry: FlutterPluginRegistry) {
   SharedPreferencesPlugin.register(with: registry.registrar(forPlugin: "SharedPreferencesPlugin"))
   TrayPlugin.register(with: registry.registrar(forPlugin: "TrayPlugin"))
   UrlLauncherPlugin.register(with: registry.registrar(forPlugin: "UrlLauncherPlugin"))
-  WifiSsidPlugin.register(with: registry.registrar(forPlugin: "WifiSsidPlugin"))
   WindowPlugin.register(with: registry.registrar(forPlugin: "WindowPlugin"))
 }

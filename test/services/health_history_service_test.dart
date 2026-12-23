@@ -10,12 +10,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _Preferences implements SharedPreferences {
   String? stored;
   bool failNext = false;
+  int writes = 0;
 
   @override
   String? getString(String key) => stored;
 
   @override
   Future<bool> setString(String key, String value) async {
+    writes++;
     if (failNext) {
       failNext = false;
       return false;
@@ -206,6 +208,27 @@ void main() {
       expect(history.entries, isEmpty);
       await history.add(report(2));
       expect(history.entries.single.checkedAt.minute, 2);
+    },
+  );
+
+  test(
+    'unrelated settings updates do not rewrite persisted health history',
+    () async {
+      final settings = SettingsService(memoryOnly: true);
+      await settings.initialize();
+      final preferences = _Preferences();
+      final history = HealthHistoryService(
+        preferences: preferences,
+        settings: settings,
+      );
+      await history.initialize();
+      await history.add(report(1));
+      final writesBefore = preferences.writes;
+      await settings.set('windowWidth', 1100);
+      await settings.set('themeMode', 'dark');
+      await Future<void>.delayed(Duration.zero);
+      expect(preferences.writes, writesBefore);
+      history.onClose();
     },
   );
 }
