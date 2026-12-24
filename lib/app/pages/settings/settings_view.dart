@@ -130,8 +130,7 @@ class _SettingsViewState extends State<SettingsView> {
           ),
           Expanded(
             child: Obx(() {
-              final floating =
-                  dependencies.settings.fields['floatingCardLayout'] != false;
+              final floating = dependencies.settings.floatingCardLayout;
               return AppWorkspaceSurface(
                 desktop: true,
                 floating: floating,

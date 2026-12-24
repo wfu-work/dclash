@@ -10,7 +10,7 @@ import 'package:window/window.dart';
 import '../domains/clash_connection.dart';
 import '../domains/core_status.dart';
 import '../platform/core_rpc.dart';
-import 'core_service.dart';
+import 'core_ports.dart';
 import 'settings_service.dart';
 
 /// Labels used by the native tray menu.
@@ -53,7 +53,7 @@ class DesktopIntegrationService extends GetxService with WindowListener {
     this.beforeExit,
     this.onError,
   });
-  final CoreService core;
+  final CoreDesktopPort core;
   final SettingsService settings;
   final bool preview;
   final Future<void> Function()? beforeExit;
@@ -78,11 +78,11 @@ class DesktopIntegrationService extends GetxService with WindowListener {
     await _window.setMinimumSize(const Size(390, 640));
     await _window.setSize(
       Size(
-        settings.fields['rememberWindowSize'] == true
-            ? (settings.fields['windowWidth'] as int).toDouble()
+        settings.rawFields['rememberWindowSize'] == true
+            ? (settings.rawFields['windowWidth'] as int).toDouble()
             : 1240,
-        settings.fields['rememberWindowSize'] == true
-            ? (settings.fields['windowHeight'] as int).toDouble()
+        settings.rawFields['rememberWindowSize'] == true
+            ? (settings.rawFields['windowHeight'] as int).toDouble()
             : 850,
       ),
     );
@@ -106,7 +106,8 @@ class DesktopIntegrationService extends GetxService with WindowListener {
     }
     try {
       await _updateTray();
-      if (settings.fields['startHidden'] == true && Tray.instance.isVisible) {
+      if (settings.rawFields['startHidden'] == true &&
+          Tray.instance.isVisible) {
         await _hideToTray();
       }
       _traySubscription = Tray.instance.events.listen((event) {
@@ -120,7 +121,7 @@ class DesktopIntegrationService extends GetxService with WindowListener {
       _worker = everAll([
         core.status,
         core.groups,
-        settings.fields,
+        settings.trayState,
       ], (_) => _requestTrayUpdate());
     } on Object catch (error) {
       _report(error);
@@ -145,14 +146,14 @@ class DesktopIntegrationService extends GetxService with WindowListener {
         !_ready ||
         _maximized ||
         _fullScreen ||
-        settings.fields['rememberWindowSize'] != true) {
+        settings.rawFields['rememberWindowSize'] != true) {
       return;
     }
     final size = await _window.getSize();
     final width = size.width.round().clamp(390, 4096);
     final height = size.height.round().clamp(640, 4096);
-    if (width != settings.fields['windowWidth'] ||
-        height != settings.fields['windowHeight']) {
+    if (width != settings.rawFields['windowWidth'] ||
+        height != settings.rawFields['windowHeight']) {
       await settings.setAll({'windowWidth': width, 'windowHeight': height});
     }
   }
@@ -262,7 +263,7 @@ class DesktopIntegrationService extends GetxService with WindowListener {
               for (final mode in ['rule', 'global', 'direct'])
                 TrayMenuCheckbox(
                   label: DesktopTrayText.label(mode),
-                  checked: settings.fields['mode'] == mode,
+                  checked: settings.trayState.value.mode == mode,
                   enabled: !_busy,
                   onSelected: () =>
                       unawaited(core.setMode(mode).catchError(_report)),
@@ -293,45 +294,45 @@ class DesktopIntegrationService extends GetxService with WindowListener {
           ],
           TrayMenuCheckbox(
             label: DesktopTrayText.label('systemProxy'),
-            checked: settings.fields['systemProxy'] == true,
+            checked: settings.trayState.value.systemProxy,
             enabled: !_busy,
             onSelected: () => unawaited(
               _setRuntimeSetting(
                 'systemProxy',
-                settings.fields['systemProxy'] != true,
+                !settings.trayState.value.systemProxy,
               ),
             ),
           ),
           TrayMenuCheckbox(
             label: DesktopTrayText.label('tun'),
-            checked: settings.fields['tunEnabled'] == true,
+            checked: settings.trayState.value.tunEnabled,
             enabled: !_busy,
             onSelected: () => unawaited(
               _setRuntimeSetting(
                 'tunEnabled',
-                settings.fields['tunEnabled'] != true,
+                !settings.trayState.value.tunEnabled,
               ),
             ),
           ),
           TrayMenuCheckbox(
             label: DesktopTrayText.label('allowLan'),
-            checked: settings.fields['allowLan'] == true,
+            checked: settings.trayState.value.allowLan,
             enabled: !_busy,
             onSelected: () => unawaited(
               _setRuntimeSetting(
                 'allowLan',
-                settings.fields['allowLan'] != true,
+                !settings.trayState.value.allowLan,
               ),
             ),
           ),
           TrayMenuCheckbox(
             label: DesktopTrayText.label('minimizeToTray'),
-            checked: settings.fields['minimizeToTray'] == true,
+            checked: settings.trayState.value.minimizeToTray,
             onSelected: () => unawaited(_setMinimizeToTray()),
           ),
           TrayMenuCheckbox(
             label: DesktopTrayText.label('launchAtLogin'),
-            checked: settings.fields['launchAtLogin'] == true,
+            checked: settings.trayState.value.launchAtLogin,
             onSelected: () => unawaited(_setLaunchAtLogin()),
           ),
           const TrayMenuSeparator(),
@@ -367,7 +368,7 @@ class DesktopIntegrationService extends GetxService with WindowListener {
     try {
       await settings.set(
         'minimizeToTray',
-        settings.fields['minimizeToTray'] != true,
+        !settings.trayState.value.minimizeToTray,
       );
     } on Object catch (error) {
       _report(error);
@@ -375,8 +376,8 @@ class DesktopIntegrationService extends GetxService with WindowListener {
   }
 
   Future<void> _setLaunchAtLogin() async {
-    final value = settings.fields['launchAtLogin'] != true;
-    final previous = settings.fields['launchAtLogin'] == true;
+    final value = !settings.trayState.value.launchAtLogin;
+    final previous = settings.trayState.value.launchAtLogin;
     var startupChanged = false;
     try {
       await core.setLaunchAtLogin(value);
@@ -390,7 +391,7 @@ class DesktopIntegrationService extends GetxService with WindowListener {
           _report('Could not restore launch-at-login state: $rollback');
         }
       }
-      if (settings.fields['launchAtLogin'] != previous) {
+      if (settings.trayState.value.launchAtLogin != previous) {
         try {
           await settings.set('launchAtLogin', previous);
         } on Object catch (rollback) {
@@ -412,7 +413,7 @@ class DesktopIntegrationService extends GetxService with WindowListener {
   @override
   void onWindowClose() {
     if (!preview &&
-        settings.fields['minimizeToTray'] == true &&
+        settings.trayState.value.minimizeToTray &&
         Tray.instance.isVisible) {
       unawaited(_hideToTray().catchError(_report));
     } else {
@@ -442,7 +443,7 @@ class DesktopIntegrationService extends GetxService with WindowListener {
 
   Future<void> _recoverSystemProxy() async {
     if (preview || !(Platform.isMacOS || Platform.isWindows)) return;
-    final port = (settings.fields['mixedPort'] as num?)?.toInt() ?? 7890;
+    final port = settings.network.mixedPort;
     if (!await Proxy().recoverStaleProxy(port)) {
       throw const CoreException('system_proxy', '无法恢复系统网络代理，请检查系统网络代理设置后重试。');
     }

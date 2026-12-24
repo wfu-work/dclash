@@ -16,6 +16,31 @@ class _ProbeCore extends CoreService {
 }
 
 void main() {
+  testWidgets('chart emits once per new sample and skips a steady window', (
+    tester,
+  ) async {
+    final settings = SettingsService(memoryOnly: true);
+    await settings.initialize();
+    final profiles = ProfileService();
+    final core = _ProbeCore(profiles, settings);
+    final controller = DashboardController(core, profiles, settings)..onInit();
+    final lengths = <int>[];
+    final sub = controller.uploadHistory.listen(
+      (samples) => lengths.add(samples.length),
+    );
+    try {
+      await tester.pump(const Duration(seconds: 60));
+      expect(lengths, List.generate(44, (i) => i + 2));
+      core.upload.value = 1024;
+      await tester.pump(const Duration(seconds: 1));
+      expect(lengths, hasLength(45));
+      expect(controller.uploadHistory.last, 1024);
+    } finally {
+      await sub.cancel();
+      controller.onClose();
+    }
+  });
+
   test(
     'outbound and service results from a previous route are discarded',
     () async {

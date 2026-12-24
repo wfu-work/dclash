@@ -44,12 +44,24 @@ class SettingsService extends GetxService {
   final appearanceState = AppearanceSettings.fromMap(defaults).obs;
   final networkState = NetworkSettings.fromMap(defaults).obs;
   final observabilityState = ObservabilitySettings.fromMap(defaults).obs;
-  final scriptsVersion = 0.obs;
+  final dashboardCardsState = Rx<List<String>>(
+    List<String>.unmodifiable(defaults['dashboardCards'] as List),
+  );
+  final floatingCardLayoutState = true.obs;
+  final proxyViewState = Rx(proxyViewSettings(defaults));
+  final trayState = Rx(traySettings(defaults));
+  final shortcutState = Rx(shortcutSettings(defaults));
+  final scriptsState = ''.obs;
+  final resourcesState = ''.obs;
+  final proxySelectionsState = '{}'.obs;
   Map<String, dynamic> _snapshot = const {};
 
   /// An immutable, non-reactive snapshot. RxMap.value registers the enclosing
   /// Obx even when the caller only wants a single slice.
   Map<String, dynamic> get rawFields => _snapshot;
+  List<String> get dashboardCards => dashboardCardsState.value;
+  bool get floatingCardLayout => floatingCardLayoutState.value;
+  ProxyViewSettings get proxyView => proxyViewState.value;
   AppearanceSettings get appearance => appearanceState.value;
   NetworkSettings get network => networkState.value;
   ObservabilitySettings get observability => observabilityState.value;
@@ -214,21 +226,21 @@ class SettingsService extends GetxService {
 
     final inlineBlobs = <String, String>{};
     if (_fileBacked) {
-      for (final key in heavyBlobKeys) {
-        final inline = values[key];
-        if (inline is String) {
-          inlineBlobs[key] = inline;
-        }
-        try {
-          final blobText = await _blobStores[key]!.read();
-          if (blobText != null) {
-            values[key] = blobText;
+      // Recovery and the preferences read must finish before any blob read.
+      // The three files themselves have independent corruption handling.
+      await Future.wait(
+        heavyBlobKeys.map((key) async {
+          final inline = values[key];
+          if (inline is String) inlineBlobs[key] = inline;
+          try {
+            final blobText = await _blobStores[key]!.read();
+            if (blobText != null) values[key] = blobText;
+          } on FormatException {
+            recoveredFromCorruption.value = true;
+            values.remove(key);
           }
-        } on FormatException {
-          recoveredFromCorruption.value = true;
-          values.remove(key);
-        }
-      }
+        }),
+      );
     }
 
     _migrateDashboardLayout(values);
@@ -487,18 +499,30 @@ class SettingsService extends GetxService {
     // Publish the complete map only once. Slice subscribers are notified
     // exclusively when the value in their domain has changed.
     publishCommitted(() => fields.assignAll(Map.of(next)));
-    void updateSlice<T>(Rx<T> state, T value, RxInt version) {
+    void updateSlice<T>(Rx<T> state, T value, [RxInt? version]) {
       if (state.value == value) return;
       publishCommitted(() => state.value = value);
-      if (bumpVersions) publishCommitted(() => version.value++);
+      if (bumpVersions && version != null) {
+        publishCommitted(() => version.value++);
+      }
     }
 
     updateSlice(observabilityState, history, observabilityVersion);
     updateSlice(networkState, connection, networkVersion);
     updateSlice(appearanceState, look, appearanceVersion);
-    if (bumpVersions && next['scripts'] != old['scripts']) {
-      publishCommitted(() => scriptsVersion.value++);
+    if (!_sameSettingValue(next['dashboardCards'], old['dashboardCards'])) {
+      updateSlice(
+        dashboardCardsState,
+        List<String>.unmodifiable(next['dashboardCards'] as List),
+      );
     }
+    updateSlice(floatingCardLayoutState, next['floatingCardLayout'] as bool);
+    updateSlice(proxyViewState, proxyViewSettings(next));
+    updateSlice(trayState, traySettings(next));
+    updateSlice(shortcutState, shortcutSettings(next));
+    updateSlice(scriptsState, next['scripts'] as String);
+    updateSlice(resourcesState, next['resources'] as String);
+    updateSlice(proxySelectionsState, next['proxySelections'] as String);
   }
 
   static bool _sameSettingValue(Object? a, Object? b) {

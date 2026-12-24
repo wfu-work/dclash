@@ -8,6 +8,7 @@ import com.cloudrift.dclash.service.models.VpnOptions
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -26,13 +27,17 @@ class ListenerStartupTest {
             val host = Host(this)
             val machine = ServiceStateMachine(host)
             machine.syncSharedState(state(vpn))
-            assertFalse(machine.requestStart().await())
+            val failure = machine.requestStart().await().reply(17)
             assertEquals(RunState.STOPPED, machine.runState.value)
             assertEquals(0L, machine.awaitRunTime())
-            assertEquals("port_in_use", host.failure?.code)
+            assertEquals(17, failure["revision"])
+            assertEquals(false, failure["started"])
+            assertEquals("port_in_use", failure["code"])
+            assertEquals("mixed port busy", failure["message"])
+            assertNull(host.failure)
             assertTrue(host.stops > 0)
             host.reply = """{"result":true}"""
-            assertTrue(machine.requestStart().await())
+            assertEquals(StartOutcome.Started, machine.requestStart().await())
             assertEquals(42L, machine.awaitRunTime())
             assertTrue(machine.requestStop().await())
         }
@@ -45,12 +50,12 @@ class ListenerStartupTest {
         host.reply = """{"result":true}"""
         val machine = ServiceStateMachine(host)
         machine.syncSharedState(state(true))
-        assertFalse(machine.requestStart().await())
+        assertEquals("vpn_permission", machine.requestStart().await().reply(1)["code"])
         assertEquals(0, host.starts)
         assertEquals(0L, machine.awaitRunTime())
         assertNull(host.failure)
         host.permissionGranted = true
-        assertTrue(machine.requestStart().await())
+        assertEquals(StartOutcome.Started, machine.requestStart().await())
         assertTrue(machine.requestStop().await())
     }
 
@@ -65,11 +70,87 @@ class ListenerStartupTest {
         host.entered.await()
         val stop = machine.requestStop()
         gate.complete(Unit)
-        assertFalse(pending.await())
+        assertEquals(StartOutcome.Superseded, pending.await())
         assertTrue(stop.await())
         assertNull(host.failure)
         assertEquals(RunState.STOPPED, machine.runState.value)
         assertEquals(0L, machine.awaitRunTime())
+    }
+
+    @Test
+    fun latePermissionCannotReviveCancelledStart() = runBlocking {
+        val host = Host(this)
+        val app = Prompt()
+        host.gateway = app
+        val machine = ServiceStateMachine(host)
+        machine.syncSharedState(state(true))
+        val pending = machine.requestStart()
+        assertTrue(machine.requestStop().await())
+        assertTrue(pending.isCompleted)
+        assertEquals("cancelled", pending.await().reply(5)["code"])
+        app.notification(true)
+        assertEquals(0, app.localRequests)
+        val retry = machine.requestStart()
+        app.notification(false)
+        assertEquals("permission", retry.await().reply(7)["code"])
+        assertEquals(0, host.starts)
+        assertEquals(RunState.STOPPED, machine.runState.value)
+    }
+
+    @Test
+    fun acknowledgementsReflectPublishedRuntime() = runBlocking {
+        val host = Host(this)
+        host.reply = """{"result":true}"""
+        val machine = ServiceStateMachine(host)
+        machine.syncSharedState(state(false))
+        host.publishRuntime = false
+        assertEquals("android_start", machine.requestStart().await().reply(1)["code"])
+        host.publishRuntime = true
+        assertEquals(mapOf("started" to true, "revision" to 2), machine.requestStart().await().reply(2))
+        assertEquals(StartOutcome.Started, machine.requestStart().await())
+        assertEquals(2, host.starts)
+        host.retainRuntime = true
+        assertFalse(machine.requestStop().await())
+        host.retainRuntime = false
+        assertTrue(machine.requestStop().await())
+    }
+
+    @Test
+    fun newerStartDoesNotWaitForStaleVpnPrompt() = runBlocking {
+        val host = Host(this)
+        host.reply = """{"result":true}"""
+        val app = Prompt()
+        host.gateway = app
+        val machine = ServiceStateMachine(host)
+        machine.syncSharedState(state(true))
+        val first = machine.requestStart()
+        app.notification(true)
+        val oldPrompt = withTimeout(2000) { app.firstVpnPrompt.await() }
+        val newer = machine.requestStart()
+        app.notification(true)
+        assertEquals(StartOutcome.Superseded, first.await())
+        assertEquals(StartOutcome.Started, withTimeout(2000) { newer.await() })
+        oldPrompt(false)
+        assertEquals(1, host.starts)
+        assertEquals(42L, machine.awaitRunTime())
+        assertTrue(machine.requestStop().await())
+    }
+
+    private class Prompt : AppGateway {
+        lateinit var notification: (Boolean) -> Unit
+        var localRequests = 0
+        val firstVpnPrompt = CompletableDeferred<(Boolean) -> Unit>()
+        override fun requestNotificationPermission(callback: (Boolean) -> Unit) {
+            notification = callback
+        }
+        override fun requestLocalNetworkPermission(callback: (Boolean) -> Unit) {
+            localRequests++
+            callback(true)
+        }
+        override fun prepareVpn(enable: Boolean, callback: (Boolean) -> Unit) {
+            if (!firstVpnPrompt.complete(callback)) callback(true)
+        }
+        override fun cancelVpnPreparation(callback: (Boolean) -> Unit) {}
     }
 
     private fun state(vpn: Boolean) = SharedState(
@@ -86,6 +167,9 @@ class ListenerStartupTest {
         var stops = 0
         var starts = 0
         var permissionGranted = true
+        var gateway: AppGateway? = null
+        var publishRuntime = true
+        var retainRuntime = false
         val entered = CompletableDeferred<Unit>()
         var gate: CompletableDeferred<Unit>? = null
         override var runtime: ServiceRuntime? = null
@@ -98,7 +182,7 @@ class ListenerStartupTest {
         override fun isVpnPermissionGranted() = permissionGranted
         override fun isLocalNetworkPermissionGranted() = true
         override fun tile(): TileGateway? = null
-        override fun app(): AppGateway? = null
+        override fun app(): AppGateway? = gateway
         override fun notifyStopped(failure: ListenerFailure?) { this.failure = failure }
         override suspend fun quickSetup(initParams: String, setupParams: String) = Result.success("")
         override suspend fun startService(options: VpnOptions): Boolean {
@@ -106,12 +190,12 @@ class ListenerStartupTest {
             entered.complete(Unit)
             gate?.await()
             requireListenerStarted(reply)
-            runtime = ServiceRuntime(options.enable, 42L)
+            if (publishRuntime) runtime = ServiceRuntime(options.enable, 42L)
             return true
         }
         override suspend fun stopService() {
             stops++
-            runtime = null
+            if (!retainRuntime) runtime = null
         }
     }
 }

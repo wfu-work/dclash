@@ -1,8 +1,9 @@
 import 'package:get/get.dart';
 
 import '../../../configs/app_services.dart';
+import '../../../configs/app_services_bridge.dart';
 import '../../../services/backup_service.dart';
-import '../../../services/core_service.dart';
+import '../../../services/core_ports.dart';
 import '../../../services/desktop_integration_service.dart';
 import '../../../services/desktop_shortcut_service.dart';
 import '../../../services/health_history_service.dart';
@@ -46,7 +47,7 @@ class SettingsDependencies {
 
   factory SettingsDependencies.fromGetX() => SettingsDependencies(
     settings: Get.find<SettingsService>(),
-    core: Get.find<CoreService>(),
+    core: coreFromGetX(),
     backup: _find<BackupService>(),
     desktop: _find<DesktopIntegrationService>(),
     shortcuts: _find<DesktopShortcutService>(),
@@ -59,7 +60,7 @@ class SettingsDependencies {
   );
 
   final SettingsService settings;
-  final CoreService core;
+  final CoreSettingsPort core;
   final BackupService? backup;
   final DesktopIntegrationService? desktop;
   final DesktopShortcutService? shortcuts;

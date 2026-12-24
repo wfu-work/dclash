@@ -5,7 +5,7 @@ import 'package:get/get.dart';
 import '../../../configs/app_services.dart';
 import '../../../configs/app_services_bridge.dart';
 import '../../../configs/theme/app_theme.dart';
-import '../../../services/core_service.dart';
+import '../../../services/core_ports.dart';
 import '../../widgets/app_navigation_item.dart';
 import '../../widgets/app_widgets.dart';
 import '../../widgets/app_workspace_surface.dart';
@@ -126,10 +126,7 @@ class WorkspaceView extends GetView<WorkspaceController> {
                               child: Obx(() {
                                 final index = controller.index.value;
                                 final floating =
-                                    _dependencies
-                                        .settings
-                                        .fields['floatingCardLayout'] !=
-                                    false;
+                                    _dependencies.settings.floatingCardLayout;
                                 final activeProfile =
                                     _dependencies.profiles.active?.name;
                                 return AppWorkspaceSurface(
@@ -185,7 +182,7 @@ class WorkspaceView extends GetView<WorkspaceController> {
 
   Widget _topBarStatus(
     BuildContext context, {
-    required CoreService core,
+    required CoreLifecyclePort core,
     required String? profileName,
   }) {
     final theme = Theme.of(context);
@@ -221,7 +218,7 @@ class WorkspaceView extends GetView<WorkspaceController> {
     );
   }
 
-  Widget _sidebar(BuildContext context, CoreService core) => Container(
+  Widget _sidebar(BuildContext context, CoreLifecyclePort core) => Container(
     width: 208,
     color: Theme.of(context).extension<AppSurfaces>()!.sidebar,
     padding: const EdgeInsets.fromLTRB(12, 28, 12, 16),

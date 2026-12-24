@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:get/get.dart';
 
 import '../../domains/clash_connection.dart';
@@ -85,7 +86,12 @@ class CoreRuntimePoller {
         memory.value = memoryBytes(stats);
         parsedConnections = parseConnections(snapshot);
         _lastDetailPollAt = DateTime.now();
-        connections.value = parsedConnections.take(5000).toList();
+        final visible = parsedConnections.length > 5000
+            ? parsedConnections.take(5000).toList()
+            : parsedConnections;
+        if (!listEquals(connections, visible)) {
+          connections.value = List.of(visible);
+        }
       }
       publishTrafficSnapshot(
         snapshot,
@@ -106,13 +112,26 @@ class CoreRuntimePoller {
   }) {
     final up = snapshot['uploadTotal'] ?? total?['up'];
     final down = snapshot['downloadTotal'] ?? total?['down'];
+    final previous = trafficUpdate.value;
+    final totalsOnly =
+        parsedConnections == null && !snapshot.containsKey('connections');
+    if (totalsOnly &&
+        previous?.session == session &&
+        previous?.totals != null &&
+        previous!.totals!.upload == up &&
+        previous.totals!.download == down) {
+      return;
+    }
     final connections =
         parsedConnections ??
-        (snapshot.containsKey('connections')
+        (!totalsOnly
             ? parseConnections(snapshot)
-            : trafficUpdate.value?.connections ?? const []);
+            : previous?.session == session
+            ? previous!.connections
+            : const <ClashConnection>[]);
     trafficUpdate.value = CoreTrafficUpdate(
       session: session,
+      totalsOnly: totalsOnly,
       totals: up is num && down is num
           ? TrafficAmount(coreInteger(up), coreInteger(down))
           : null,

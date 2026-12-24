@@ -5,14 +5,14 @@ import 'package:get/get.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../../configs/app_services_bridge.dart';
-import '../../../services/core_service.dart';
+import '../../../services/core_ports.dart';
 import '../../widgets/app_widgets.dart';
 
 class AboutView extends StatefulWidget {
   const AboutView({super.key, this.embedded = false, this.core});
 
   final bool embedded;
-  final CoreService? core;
+  final CoreHealthPort? core;
 
   @override
   State<AboutView> createState() => _AboutViewState();

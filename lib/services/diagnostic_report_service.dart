@@ -8,7 +8,7 @@ import '../domains/network_health.dart';
 import '../domains/network_health_report.dart';
 import '../domains/network_timeline.dart';
 import '../domains/traffic_statistics.dart';
-import 'core_service.dart';
+import 'core_ports.dart';
 import 'health_history_service.dart';
 import 'network_timeline_service.dart';
 import 'settings_service.dart';
@@ -30,7 +30,7 @@ class DiagnosticReportService extends GetxService {
   }) : _clock = clock ?? DateTime.now;
 
   static const schemaVersion = 1;
-  final CoreService core;
+  final CoreTelemetryPort core;
   final SettingsService settings;
   final HealthHistoryService health;
   final TrafficStatisticsService traffic;

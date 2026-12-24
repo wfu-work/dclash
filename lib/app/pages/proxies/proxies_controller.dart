@@ -1,8 +1,11 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../domains/clash_profile.dart';
+import '../../../domains/core_status.dart';
 import '../../../domains/proxy_group.dart';
 import '../../../services/core_ports.dart';
 import '../../../services/settings_service.dart';
@@ -27,18 +30,38 @@ class ProxiesController extends GetxController {
   final _nodeKeys = <String, Map<String, GlobalKey>>{};
   final _gridColumns = <String, int>{};
   int _previewRevision = 0;
+  int _runRevision = 0;
+  String? _activePath;
+  (String, String, String)? _previewKey;
+  Future<void>? _previewTask;
 
   @override
   void onInit() {
     super.onInit();
-    grid.value = settings.fields['proxyLayout'] != 'list';
+    grid.value = settings.proxyView.layout != 'list';
+    _workers.add(
+      ever(
+        settings.proxyViewState,
+        (view) => grid.value = view.layout != 'list',
+      ),
+    );
+    _workers.add(ever(settings.proxySelectionsState, (_) => refreshPreview()));
     _workers.add(core.profiles.watchCommitted((_) => refreshPreview()));
-    _workers.add(ever(core.status, (_) => refreshPreview()));
+    _workers.add(
+      ever(core.status, (_) {
+        _runRevision++;
+        refreshPreview();
+      }),
+    );
     refreshPreview();
   }
 
   @override
   void onClose() {
+    _runRevision++;
+    _previewRevision++;
+    _previewKey = null;
+    _previewTask = null;
     for (final worker in _workers) {
       worker.dispose();
     }
@@ -71,37 +94,64 @@ class ProxiesController extends GetxController {
     final useRuntime =
         core.running ||
         (core.profiles.active == null && core.groups.isNotEmpty);
-    return (useRuntime ? core.groups : previewGroups).toList(growable: false);
+    return useRuntime ? core.groups : previewGroups;
   }
 
   bool get hasActiveProfile => core.profiles.active != null;
 
   /// Reads the active profile for display while the core is stopped. This is
-  /// deliberately kept separate from [CoreService.groups], which represents
+  /// deliberately kept separate from [CoreProxyPort.groups], which represents
   /// the live mihomo state and is empty until the service connects.
-  Future<void> refreshPreview() async {
-    final revision = ++_previewRevision;
+  Future<void> refreshPreview() {
     final profile = core.profiles.active;
-    if (profile == null) {
-      previewGroups.clear();
-      previewLoading.value = false;
-      return;
+    final status = core.status.value;
+    if (profile?.path != _activePath) {
+      _activePath = profile?.path;
+      _runRevision++;
+      _nodeKeys.clear();
+      _gridColumns.clear();
+      if (previewGroups.isNotEmpty) previewGroups.clear();
     }
+    if (profile == null ||
+        (status != CoreStatus.stopped && status != CoreStatus.failed)) {
+      _previewRevision++;
+      _previewKey = null;
+      _previewTask = null;
+      if (previewGroups.isNotEmpty) previewGroups.clear();
+      previewLoading.value = false;
+      return Future.value();
+    }
+    // Profile content files are immutable. Metadata-only commits and edits
+    // to inactive profiles can share the same read, including while in flight.
+    final selections = settings.proxySelectionsState.value;
+    final key = (profile.id, profile.path, selections);
+    if (_previewKey == key && _previewTask != null) return _previewTask!;
+    _previewKey = key;
+    return _previewTask = _loadPreview(profile, selections, ++_previewRevision);
+  }
+
+  Future<void> _loadPreview(
+    ClashProfile profile,
+    String selections,
+    int revision,
+  ) async {
     previewLoading.value = true;
     try {
       final content = await core.profiles.readContent(profile);
       if (revision != _previewRevision) return;
-      previewGroups.assignAll(
-        _parsePreviewGroups(
-          parseConfig(content),
-          _savedProxySelections(profile.id),
-        ),
-      );
+      final groups = await compute(_parsePreviewGroups, (
+        content,
+        profile.id,
+        selections,
+      ));
+      if (revision != _previewRevision) return;
+      previewGroups.value = groups;
     } catch (_) {
-      // The profile editor and subscription updater surface their own errors.
-      // A malformed or temporarily unavailable profile should leave the proxy
-      // page empty instead of making navigation fail.
-      if (revision == _previewRevision) previewGroups.clear();
+      // A failed read is retryable. The editor reports configuration errors.
+      if (revision == _previewRevision) {
+        _previewKey = null;
+        if (previewGroups.isNotEmpty) previewGroups.clear();
+      }
     } finally {
       if (revision == _previewRevision) previewLoading.value = false;
     }
@@ -115,23 +165,28 @@ class ProxiesController extends GetxController {
         available.firstOrNull;
   }
 
-  String get sort => settings.fields['proxySort'] as String? ?? 'default';
-  bool get hideUnavailable => settings.fields['hideUnavailable'] == true;
+  String get sort => settings.proxyView.sort;
+  bool get hideUnavailable => settings.proxyView.hideUnavailable;
   int? delay(ProxyNode node) =>
       core.running ? core.delays[node.name] ?? node.delay : node.delay;
 
   List<ProxyNode> get visibleNodes {
     final search = query.value.trim().toLowerCase();
-    final nodes = (group?.nodes ?? <ProxyNode>[])
-        .where(
-          (node) =>
-              (search.isEmpty ||
-                  '${node.name} ${node.type}'.toLowerCase().contains(search)) &&
-              (!hideUnavailable ||
-                  (delay(node) == null ? node.alive : delay(node)! >= 0)),
-        )
-        .toList();
-    switch (sort) {
+    final source = group?.nodes ?? const <ProxyNode>[];
+    final view = settings.proxyView;
+    if (search.isEmpty && !view.hideUnavailable && view.sort == 'default') {
+      return source;
+    }
+    final nodes = source.where((node) {
+      if (search.isNotEmpty &&
+          !'${node.name} ${node.type}'.toLowerCase().contains(search)) {
+        return false;
+      }
+      if (!view.hideUnavailable) return true;
+      final latency = delay(node);
+      return latency == null ? node.alive : latency >= 0;
+    }).toList();
+    switch (view.sort) {
       case 'name':
         nodes.sort(
           (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
@@ -189,10 +244,14 @@ class ProxiesController extends GetxController {
     if (!testingGroups.add(value.name)) return;
     try {
       final nodes = value.nodes;
+      final revision = _runRevision;
       for (var offset = 0; offset < nodes.length; offset += 8) {
+        if (revision != _runRevision || !core.running) return;
         await Future.wait(nodes.skip(offset).take(8).map(test));
       }
-      await core.refreshRuntime();
+      if (revision == _runRevision && core.running) {
+        await core.refreshRuntime();
+      }
     } finally {
       testingGroups.remove(value.name);
     }
@@ -208,9 +267,11 @@ class ProxiesController extends GetxController {
     }
   }
 
-  Map<String, String> _savedProxySelections(String profileId) {
-    final raw = settings.fields['proxySelections'];
-    if (raw is! String || raw.trim().isEmpty) return <String, String>{};
+  static Map<String, String> _savedProxySelections(
+    String profileId,
+    String raw,
+  ) {
+    if (raw.trim().isEmpty) return <String, String>{};
     try {
       final decoded = jsonDecode(raw);
       final profile = decoded is Map ? decoded[profileId] : null;
@@ -225,10 +286,10 @@ class ProxiesController extends GetxController {
     }
   }
 
-  List<ProxyGroup> _parsePreviewGroups(
-    Map<String, dynamic> config,
-    Map<String, String> savedSelections,
-  ) {
+  static List<ProxyGroup> _parsePreviewGroups((String, String, String) input) {
+    final (content, profileId, selections) = input;
+    final config = parseConfig(content);
+    final savedSelections = _savedProxySelections(profileId, selections);
     final nodesByName = <String, ProxyNode>{};
     for (final raw in config['proxies'] as List? ?? const []) {
       if (raw is! Map || raw['name'] is! String || raw['type'] is! String) {

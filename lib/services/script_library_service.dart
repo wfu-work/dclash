@@ -22,18 +22,18 @@ class ScriptLibraryService extends GetxService {
   Worker? _worker;
   String? _lastRaw;
 
-  String get raw => settings.fields['scripts'] as String? ?? '';
+  String get raw => settings.scriptsState.value;
 
   void initialize() {
     _sync();
-    _worker ??= ever(settings.fields, (_) => _sync());
+    _worker ??= ever(settings.scriptsState, (_) => _sync());
   }
 
   void _sync() {
     if (_lastRaw == raw) return;
     _lastRaw = raw;
     try {
-      scripts.assignAll(ScriptLibrary.decode(raw).scripts);
+      scripts.value = List.of(ScriptLibrary.decode(raw).scripts);
       error.value = null;
     } on Object catch (failure) {
       scripts.clear();

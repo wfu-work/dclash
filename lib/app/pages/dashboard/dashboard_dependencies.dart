@@ -2,7 +2,7 @@ import 'package:get/get.dart';
 
 import '../../../configs/app_services.dart';
 import '../../../configs/app_services_bridge.dart';
-import '../../../services/core_service.dart';
+import '../../../services/core_ports.dart';
 import '../../../services/diagnostic_report_service.dart';
 import '../../../services/health_history_service.dart';
 import '../../../services/network_timeline_service.dart';
@@ -50,7 +50,7 @@ class DashboardDependencies {
   factory DashboardDependencies.fromGetX() =>
       DashboardDependencies.fromAppServices(appServicesFromGetX());
 
-  final CoreService core;
+  final CoreDashboardPort core;
   final ProfileService profiles;
   final SettingsService settings;
   final HealthHistoryService? healthHistory;

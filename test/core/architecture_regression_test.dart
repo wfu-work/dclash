@@ -227,4 +227,21 @@ void main() {
       reason: 'A window size preference should not rebuild GetMaterialApp.',
     );
   });
+  test('features and dependent services use the core ports', () {
+    final violations = <String>[];
+    final directImport = RegExp(
+      r'''(?:import|export)\s+['"][^'"]*core_service\.dart['"]''',
+    );
+    for (final dir in ['lib/app', 'lib/services']) {
+      for (final file in Directory(
+        dir,
+      ).listSync(recursive: true).whereType<File>()) {
+        if (file.path.endsWith('.dart') &&
+            directImport.hasMatch(file.readAsStringSync())) {
+          violations.add(file.path);
+        }
+      }
+    }
+    expect(violations, isEmpty);
+  });
 }

@@ -5,8 +5,10 @@ Map<String, dynamic> coreMap(dynamic value) =>
 
 int coreInteger(dynamic value) =>
     value is num ? value.toInt() : int.tryParse('$value') ?? 0;
-ClashConnection parseConnection(Map raw) {
-  final c = coreMap(raw), metadata = coreMap(c['metadata']);
+
+ClashConnection parseConnection(Map c) {
+  final meta = c['metadata'];
+  final metadata = meta is Map ? meta : const {};
   String firstValue(String first, String fallback) {
     final text = '${metadata[first] ?? ''}';
     return text.isNotEmpty ? text : '${metadata[fallback] ?? ''}';

@@ -8,7 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../domains/node_quality.dart';
 import '../storage/local_json_store.dart';
-import 'core_service.dart';
+import 'core_ports.dart';
 
 /// Bounded local latency history from existing delay-test results.
 class NodeQualityService extends GetxService {
@@ -26,7 +26,7 @@ class NodeQualityService extends GetxService {
   static const storageKey = 'cloudrift.node-quality.v1';
   static const storageFilename = 'node_quality.v1.json';
   static const retention = Duration(days: 30);
-  final CoreService core;
+  final CoreProxyPort core;
   final bool memoryOnly;
   final SharedPreferences? preferences;
   final Directory? directory;

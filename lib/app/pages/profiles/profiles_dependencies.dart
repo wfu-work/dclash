@@ -1,7 +1,8 @@
 import 'package:get/get.dart';
 
 import '../../../configs/app_services.dart';
-import '../../../services/core_service.dart';
+import '../../../configs/app_services_bridge.dart';
+import '../../../services/core_ports.dart';
 import '../../../services/profile_service.dart';
 import '../../../services/resource_library_service.dart';
 import '../../../services/script_library_service.dart';
@@ -29,13 +30,13 @@ class ProfilesDependencies {
   /// Compatibility path for standalone routes and legacy tests.
   factory ProfilesDependencies.fromGetX() => ProfilesDependencies(
     profiles: Get.find<ProfileService>(),
-    core: Get.find<CoreService>(),
+    core: coreFromGetX(),
     scripts: _find<ScriptLibraryService>(),
     resources: _find<ResourceLibraryService>(),
   );
 
   final ProfileService profiles;
-  final CoreService core;
+  final CoreProfilePort core;
   final ScriptLibraryService? scripts;
   final ResourceLibraryService? resources;
 }

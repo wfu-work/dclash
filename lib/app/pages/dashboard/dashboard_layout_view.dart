@@ -23,7 +23,7 @@ class _DashboardLayoutViewState extends State<DashboardLayoutView> {
   @override
   void initState() {
     super.initState();
-    _visible = Set<String>.from(_settings.fields['dashboardCards'] as List);
+    _visible = Set<String>.from(_settings.dashboardCards);
     _cards = [
       ..._visible,
       ...(SettingsService.defaults['dashboardCards'] as List)

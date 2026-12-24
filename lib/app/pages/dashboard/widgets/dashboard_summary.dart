@@ -390,7 +390,7 @@ class _DashboardSummaryState extends State<DashboardSummary> {
                   ),
                 ),
                 Text(
-                  '127.0.0.1:${controller.settings.fields['mixedPort']}',
+                  '127.0.0.1:${controller.settings.network.mixedPort}',
                   style: theme.textTheme.labelSmall?.copyWith(
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),

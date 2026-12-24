@@ -7,6 +7,85 @@ import 'package:dclash_flutter/services/settings_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'unchanged connection details and idle totals skip redundant refreshes',
+    () async {
+      var bytes = 10;
+      final poller = CoreRuntimePoller(
+        invoke: (method, [args]) async => switch (method) {
+          'getConnections' => {
+            'connections': [
+              {'id': 'A', 'start': '2026-01-01T00:00:00Z', 'upload': bytes},
+            ],
+          },
+          _ => {'up': bytes, 'down': 0},
+        },
+        isCurrent: (_) => true,
+        interval: () => 1,
+        onError: (error) => fail('$error'),
+      );
+      var changes = 0;
+      final sub = poller.connections.listen((_) => changes++);
+      addTearDown(sub.cancel);
+      await poller.poll(1);
+      await poller.poll(1, forceDetails: true);
+      expect(changes, 1);
+      final last = poller.trafficUpdate.value!;
+      await poller.poll(1);
+      expect(poller.trafficUpdate.value, same(last));
+      bytes = 50;
+      await poller.poll(1);
+      expect(poller.trafficUpdate.value?.totalsOnly, isTrue);
+      expect(poller.trafficUpdate.value?.connections, same(last.connections));
+      await poller.poll(1, forceDetails: true);
+      expect(changes, 2);
+      expect(poller.connections.single.upload, 50);
+    },
+  );
+
+  test(
+    'preference observers only receive changes to their own values',
+    () async {
+      final s = SettingsService(memoryOnly: true);
+      await s.initialize();
+      final changes = <String>[];
+      final listeners = [
+        s.appearanceState.listen((_) => changes.add('theme')),
+        s.dashboardCardsState.listen((_) => changes.add('cards')),
+        s.floatingCardLayoutState.listen((_) => changes.add('layout')),
+        s.trayState.listen((_) => changes.add('tray')),
+        s.shortcutState.listen((_) => changes.add('shortcut')),
+        s.proxyViewState.listen((_) => changes.add('nodes')),
+        s.proxySelectionsState.listen((_) => changes.add('selection')),
+        s.resourcesState.listen((_) => changes.add('resources')),
+        s.scriptsState.listen((_) => changes.add('scripts')),
+      ];
+      addTearDown(() async {
+        for (final listener in listeners) {
+          await listener.cancel();
+        }
+      });
+      await s.set('windowWidth', 1300);
+      await s.set('dashboardCards', ['status']);
+      await s.set('floatingCardLayout', false);
+      await s.set('mode', 'global');
+      await s.set('shortcutsEnabled', true);
+      await s.set('proxySort', 'delay');
+      await s.set('proxySelections', '{"a":{}}');
+      await s.set('scripts', '{}');
+      expect(changes, [
+        'cards',
+        'layout',
+        'tray',
+        'shortcut',
+        'nodes',
+        'selection',
+        'scripts',
+      ]);
+      expect(() => s.dashboardCards.add('test'), throwsUnsupportedError);
+    },
+  );
+
   test('a previous session cannot block or overwrite a new poll', () async {
     var epoch = 1;
     final delayed = Completer<Map<String, int>>();

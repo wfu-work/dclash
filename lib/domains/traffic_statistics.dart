@@ -70,6 +70,7 @@ class CoreTrafficUpdate {
     this.counters = const [],
     this.totals,
     this.baseline = false,
+    this.totalsOnly = false,
   });
 
   final int session;
@@ -77,4 +78,8 @@ class CoreTrafficUpdate {
   final List<ConnectionTrafficCounter> counters;
   final TrafficAmount? totals;
   final bool baseline;
+
+  /// A lightweight poll retains the last snapshot for late subscribers.
+  /// Existing observers have already processed those connections.
+  final bool totalsOnly;
 }

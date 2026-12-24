@@ -32,11 +32,11 @@ class ResourceLibraryService extends GetxService {
   Worker? _worker;
   String? _lastRaw;
 
-  String get raw => settings.fields['resources'] as String? ?? '';
+  String get raw => settings.resourcesState.value;
 
   Future<void> initialize() async {
     _sync();
-    _worker ??= ever(settings.fields, (_) => _sync());
+    _worker ??= ever(settings.resourcesState, (_) => _sync());
   }
 
   void _sync() {
@@ -44,7 +44,7 @@ class ResourceLibraryService extends GetxService {
     _lastRaw = raw;
     try {
       final envelope = ResourceEnvelope.decode(raw);
-      items.assignAll(_ordered(envelope.items));
+      items.value = _ordered(envelope.items);
       error.value = null;
     } on Object catch (failure) {
       items.clear();

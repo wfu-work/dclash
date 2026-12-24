@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
-import '../../../services/core_service.dart';
+import '../../../configs/app_services_bridge.dart';
+import '../../../services/core_ports.dart';
 import '../../widgets/app_widgets.dart';
 
 class DnsObservatoryView extends StatelessWidget {
   const DnsObservatoryView({super.key, this.core});
-  final CoreService? core;
-  CoreService get _core => core ?? Get.find<CoreService>();
+  final CoreActivityPort? core;
+  CoreActivityPort get _core => core ?? coreFromGetX();
 
   static String _value(Map<String, dynamic> item, List<String> keys) {
     for (final key in keys) {

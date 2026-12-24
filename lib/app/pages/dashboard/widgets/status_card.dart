@@ -3,7 +3,7 @@ import 'package:get/get.dart';
 
 import '../../../../domains/core_status.dart';
 import '../../../../platform/port_conflict.dart';
-import '../../../../services/core_service.dart';
+import '../../../../services/core_ports.dart';
 import '../../../widgets/app_widgets.dart';
 import '../dashboard_controller.dart';
 import '../../workspace/workspace_controller.dart';
@@ -41,7 +41,7 @@ class StatusCard extends StatelessWidget {
 
   Widget _layout(
     BuildContext context,
-    CoreService core,
+    CoreDashboardPort core,
     CoreStatus status,
     bool active,
   ) {
@@ -108,7 +108,7 @@ class StatusCard extends StatelessWidget {
 
   Widget _identity(
     BuildContext context,
-    CoreService core,
+    CoreDashboardPort core,
     bool active, {
     required bool includeUptime,
   }) => Column(

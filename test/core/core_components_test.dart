@@ -378,6 +378,38 @@ void main() {
 
   group('CoreEventBatcher', () {
     test(
+      'counter bursts preserve visible requests and all unique node delays',
+      () {
+        final requests = <Map<String, dynamic>>[
+          {'id': 'A'},
+          {'id': 'B'},
+        ].obs;
+        final delays = <String, int>{}.obs;
+        final batch = CoreEventBatcher(
+          logs: <CoreLog>[].obs,
+          requests: requests,
+          dnsQueries: <Map<String, dynamic>>[].obs,
+          delays: delays,
+          limit: 2,
+        );
+        addTearDown(batch.dispose);
+        batch.enqueueRequest({'id': 'C'});
+        batch.enqueueRequestTraffic([
+          for (var i = 0; i < 100; i++) {'id': 'hidden$i', 'upload': i},
+          {'id': 'B', 'upload': 20},
+          {'id': 'C', 'upload': 30},
+          {'id': 'B', 'upload': 21},
+        ]);
+        for (var i = 0; i < 25; i++) {
+          batch.enqueueDelay('node$i', i);
+        }
+        batch.flush();
+        expect(requests.map((e) => e['upload']), [21, 30]);
+        expect(delays, hasLength(25));
+      },
+    );
+
+    test(
       'coalesces bursts across a batch window and keeps ring buffers bounded',
       () async {
         final logs = <CoreLog>[].obs;

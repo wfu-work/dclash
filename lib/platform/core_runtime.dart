@@ -332,27 +332,23 @@ class AndroidCoreRuntime implements CoreRuntime {
   final _events = StreamController<Map<String, dynamic>>.broadcast();
   CoreRpc? _rpc;
   StreamSubscription<Map<String, dynamic>>? _rpcEvents;
+  // The Android plugin outlives individual runtime instances.
+  static int _nextRevision = 0;
   int _revision = 0;
   bool _wanted = false;
-  bool _starting = false;
   Completer<void>? _startAbort;
+  Future<void>? _stopOperation;
+  static const _cancelled = CoreException(
+    'cancelled',
+    'Core start was superseded',
+  );
+
   @override
   void cancelPendingStart() {
-    if (!_wanted) return;
-    _wanted = false;
-    final abort = _startAbort;
-    if (abort != null && !abort.isCompleted) {
-      abort.completeError(
-        const CoreException('cancelled', 'Core start was superseded'),
-      );
+    if (_startAbort != null && _wanted) {
+      // Teardown awaits the same operation and reports any stop failure.
+      stop().ignore();
     }
-    unawaited(
-      _service.invokeMethod<bool>('stop', ++_revision).then((_) {}).catchError((
-        Object e,
-      ) {
-        _rpc?.fail(e);
-      }),
-    );
   }
 
   @override
@@ -394,9 +390,9 @@ class AndroidCoreRuntime implements CoreRuntime {
                 details['message']?.toString() ?? 'Android listener failed',
               )
             : null;
-        if (_starting) {
-          final abort = _startAbort;
-          if (abort != null && !abort.isCompleted) {
+        final abort = _startAbort;
+        if (abort != null) {
+          if (!abort.isCompleted) {
             abort.completeError(
               failure ??
                   const CoreException(
@@ -407,6 +403,7 @@ class AndroidCoreRuntime implements CoreRuntime {
           }
           return;
         }
+        _wanted = false;
         _events.add({
           'type': 'crash',
           if (failure != null) 'code': failure.code,
@@ -474,49 +471,75 @@ class AndroidCoreRuntime implements CoreRuntime {
         'routeAddress': <String>[],
       },
     };
+    final previous = _startAbort;
+    if (previous != null && !previous.isCompleted) {
+      previous.completeError(_cancelled);
+    }
+    final revision = _revision = ++_nextRevision;
+    _stopOperation = null;
+    _wanted = true;
+    final abort = _startAbort = Completer<void>();
+    try {
+      await Future.any<void>([
+        abort.future,
+        _startService(state, revision),
+      ]).timeout(
+        const Duration(seconds: 60),
+        onTimeout: () => throw const CoreException(
+          'timeout',
+          'Android service did not start',
+        ),
+      );
+      if (!_wanted || revision != _revision) throw _cancelled;
+    } catch (_) {
+      if (revision == _revision) _wanted = false;
+      rethrow;
+    } finally {
+      if (identical(_startAbort, abort)) _startAbort = null;
+    }
+  }
+
+  Future<void> _startService(Map<String, dynamic> state, int revision) async {
     final syncError = await _service.invokeMethod<String>(
       'syncState',
       jsonEncode(state),
     );
+    if (!_wanted || revision != _revision) throw _cancelled;
     if (syncError != null && syncError.isNotEmpty) {
       throw CoreException('android_state', syncError);
     }
-    _wanted = true;
-    _starting = true;
-    final abort = _startAbort = Completer<void>();
-    abort.future.ignore();
-    try {
-      final accepted = await _service.invokeMethod<bool>('start', ++_revision);
-      if (accepted != true) {
-        throw const CoreException(
-          'android_start',
-          'Android service rejected start',
+    await _command(revision, start: true);
+  }
+
+  Future<void> _command(int revision, {required bool start}) async {
+    final action = start ? 'start' : 'stop';
+    final reply = await _service.invokeMethod<Object?>(action, revision);
+    if (revision != _revision || start != _wanted) throw _cancelled;
+    final abort = _startAbort;
+    if (start && abort != null && abort.isCompleted) return abort.future;
+    if (reply is Map && reply['revision'] == revision) {
+      final code = reply['code'];
+      if (code is String && code.isNotEmpty) {
+        throw CoreException(
+          code,
+          reply['message']?.toString() ?? 'Android service failed to $action',
         );
       }
-      final deadline = DateTime.now().add(const Duration(seconds: 60));
-      while (_wanted && DateTime.now().isBefore(deadline)) {
-        if (abort.isCompleted) {
-          await abort.future;
-          return;
-        }
-        if ((await _service.invokeMethod<int>('getRunTime') ?? 0) > 0) return;
-        await Future.any([
-          abort.future,
-          Future<void>.delayed(const Duration(milliseconds: 150)),
-        ]);
-      }
-      if (abort.isCompleted) {
-        await abort.future;
-        return;
-      }
-      throw const CoreException(
-        'vpn_permission',
-        'VPN permission was denied or the Android service could not start',
-      );
-    } finally {
-      _starting = false;
-      if (identical(_startAbort, abort)) _startAbort = null;
+      if (reply[start ? 'started' : 'stopped'] == true && code == null) return;
     }
+    if (reply != true) {
+      throw CoreException(
+        'android_$action',
+        'Android service did not confirm $action',
+      );
+    }
+    // Older hosts only acknowledged receipt. Never poll a structured reply.
+    while (revision == _revision && start == _wanted) {
+      final time = await _service.invokeMethod<int>('getRunTime');
+      if (time != null && (start ? time > 0 : time == 0)) return;
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
+    throw _cancelled;
   }
 
   @override
@@ -528,24 +551,36 @@ class AndroidCoreRuntime implements CoreRuntime {
   }
 
   @override
-  Future<void> stop() async {
+  Future<void> stop() => _stopOperation ??= _stopService();
+
+  Future<void> _stopService() async {
     _wanted = false;
-    if (await _service.invokeMethod<bool>('stop', ++_revision) != true) {
-      throw const CoreException(
-        'android_stop',
-        'Android service rejected stop',
+    final revision = _revision = ++_nextRevision;
+    final abort = _startAbort;
+    if (abort != null && !abort.isCompleted) abort.completeError(_cancelled);
+    try {
+      await _command(revision, start: false).timeout(
+        const Duration(seconds: 10),
+        onTimeout: () => throw const CoreException(
+          'android_stop',
+          'Android service did not stop',
+        ),
       );
+    } catch (_) {
+      if (revision == _revision) {
+        _revision = ++_nextRevision;
+        _stopOperation = null;
+      }
+      rethrow;
     }
-    final deadline = DateTime.now().add(const Duration(seconds: 10));
-    while (DateTime.now().isBefore(deadline)) {
-      if ((await _service.invokeMethod<int>('getRunTime') ?? 0) == 0) return;
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    }
-    throw const CoreException('android_stop', 'Android service did not stop');
   }
 
   @override
   Future<void> close() async {
+    _wanted = false;
+    _revision = ++_nextRevision;
+    final abort = _startAbort;
+    if (abort != null && !abort.isCompleted) abort.completeError(_cancelled);
     _service.setMethodCallHandler(null);
     await _service.invokeMethod<bool>('shutdown');
     await _rpcEvents?.cancel();

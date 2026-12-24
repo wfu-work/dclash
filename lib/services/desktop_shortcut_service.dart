@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
 
-import 'core_service.dart';
+import 'core_ports.dart';
 import 'settings_service.dart';
 
 class DesktopShortcutService extends GetxService {
@@ -19,7 +19,7 @@ class DesktopShortcutService extends GetxService {
            ((key, action) =>
                hotKeyManager.register(key, keyDownHandler: (_) => action())),
        _unregister = unregister ?? hotKeyManager.unregister;
-  final CoreService core;
+  final CoreShortcutPort core;
   final SettingsService settings;
   final Future<void> Function() toggleWindow;
   final Future<void> Function(HotKey, void Function()) _register;
@@ -57,11 +57,11 @@ class DesktopShortcutService extends GetxService {
 
   void initialize() {
     _worker = debounce(
-      settings.fields,
-      (_) => unawaited(apply(settings.fields).catchError((Object _) {})),
+      settings.shortcutState,
+      (_) => unawaited(apply(settings.rawFields).catchError((Object _) {})),
       time: const Duration(milliseconds: 150),
     );
-    unawaited(apply(settings.fields).catchError((Object _) {}));
+    unawaited(apply(settings.rawFields).catchError((Object _) {}));
   }
 
   Future<void> apply(Map<String, dynamic> values) {
@@ -99,7 +99,7 @@ class DesktopShortcutService extends GetxService {
       'shortcutConnection': core.toggle,
       'shortcutMode': () async {
         const modes = ['rule', 'global', 'direct'];
-        final current = modes.indexOf(settings.fields['mode'] as String);
+        final current = modes.indexOf(settings.network.mode);
         await core.setMode(modes[(current + 1) % modes.length]);
       },
     };

@@ -169,9 +169,7 @@ class DashboardView extends GetView<DashboardController> {
         const network = {'proxyGroups', 'connections'};
         const insights = {'healthSummary', 'todayTraffic', 'recentEvents'};
         return Obx(() {
-          final keys = List<String>.from(
-            controller.settings.fields['dashboardCards'] as List,
-          );
+          final keys = controller.settings.dashboardCards;
           final children = <Widget>[];
           for (var i = 0; i < keys.length; i++) {
             final key = keys[i];
@@ -288,8 +286,9 @@ class DashboardView extends GetView<DashboardController> {
           final compact =
               box.maxWidth < 660 ||
               MediaQuery.textScalerOf(context).scale(14) > 19;
-          final current = modes.containsKey(controller.settings.fields['mode'])
-              ? controller.settings.fields['mode'] as String
+          final network = controller.settings.network;
+          final current = modes.containsKey(network.mode)
+              ? network.mode
               : 'rule';
           final options = [
             for (final entry in modes.entries)
@@ -305,12 +304,14 @@ class DashboardView extends GetView<DashboardController> {
             _settingTile(
               context,
               key: 'systemProxy',
+              enabled: network.systemProxy,
               icon: AppIcons.globe,
               subtitle: 'systemProxyHint',
             ),
             _settingTile(
               context,
               key: 'tunEnabled',
+              enabled: network.tunEnabled,
               icon: AppIcons.shield,
               title: 'tun',
               subtitle: 'tunHint',
@@ -318,6 +319,7 @@ class DashboardView extends GetView<DashboardController> {
             _settingTile(
               context,
               key: 'allowLan',
+              enabled: network.allowLan,
               icon: AppIcons.network,
               subtitle: 'allowLanHint',
             ),
@@ -491,12 +493,12 @@ class DashboardView extends GetView<DashboardController> {
   Widget _settingTile(
     BuildContext context, {
     required String key,
+    required bool enabled,
     required IconData icon,
     required String subtitle,
     String? title,
   }) {
     final colors = Theme.of(context).colorScheme;
-    final enabled = controller.settings.fields[key] == true;
     final foreground = enabled ? colors.primary : colors.onSurfaceVariant;
     return Material(
       color: Colors.transparent,
@@ -558,7 +560,7 @@ class DashboardView extends GetView<DashboardController> {
   Widget _portSummary(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final port = controller.settings.fields['mixedPort'];
+    final port = controller.settings.network.mixedPort;
     final label = Row(
       mainAxisSize: MainAxisSize.min,
       children: [

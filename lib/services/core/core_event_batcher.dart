@@ -16,7 +16,7 @@ class CoreEventBatcher {
     required this.delays,
     this.batchWindow = Duration.zero,
     this.limit = 1000,
-  });
+  }) : assert(limit > 0);
 
   final RxList<CoreLog> logs;
   final RxList<Map<String, dynamic>> requests;
@@ -59,6 +59,9 @@ class CoreEventBatcher {
 
   void enqueueDelay(String name, int value) {
     if (_disposed) return;
+    if (_pendingDelays.length >= limit && !_pendingDelays.containsKey(name)) {
+      _flushDelays();
+    }
     _pendingDelays[name] = value;
     _scheduleFlush();
   }
@@ -66,8 +69,25 @@ class CoreEventBatcher {
   void enqueueRequestTraffic(Iterable<Map> updates) {
     if (_disposed) return;
     var added = false;
+    Set<String>? visible;
     for (final raw in updates) {
-      _pendingTrafficById['${raw['id']}'] = (
+      final id = '${raw['id']}';
+      // Statistics receive the entire stream separately. Under pressure
+      // retain only counters that can still be displayed after this flush.
+      if (visible == null &&
+          _pendingTrafficById.length >= limit &&
+          !_pendingTrafficById.containsKey(id)) {
+        final overflow = requests.length + _pendingRequests.length - limit;
+        final retained = {
+          for (final request in requests.skip(overflow > 0 ? overflow : 0))
+            '${request['id']}',
+          for (final request in _pendingRequests) '${request['id']}',
+        };
+        _pendingTrafficById.removeWhere((key, _) => !retained.contains(key));
+        visible = retained;
+      }
+      if (visible != null && !visible.contains(id)) continue;
+      _pendingTrafficById[id] = (
         upload: raw['upload'],
         download: raw['download'],
       );

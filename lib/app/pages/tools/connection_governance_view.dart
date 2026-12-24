@@ -2,21 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../domains/clash_connection.dart';
-import '../../../services/core_service.dart';
+import '../../../configs/app_services_bridge.dart';
+import '../../../services/core_ports.dart';
 import '../../widgets/app_widgets.dart';
 
 enum _ConnectionGroup { application, domain, node }
 
 class ConnectionGovernanceView extends StatefulWidget {
   const ConnectionGovernanceView({super.key, this.core});
-  final CoreService? core;
+  final CoreActivityPort? core;
   @override
   State<ConnectionGovernanceView> createState() =>
       _ConnectionGovernanceViewState();
 }
 
 class _ConnectionGovernanceViewState extends State<ConnectionGovernanceView> {
-  late final core = widget.core ?? Get.find<CoreService>();
+  late final CoreActivityPort core = widget.core ?? coreFromGetX();
   _ConnectionGroup group = _ConnectionGroup.application;
   String query = '';
   final closing = <String>{}.obs;

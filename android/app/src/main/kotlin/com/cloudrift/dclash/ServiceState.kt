@@ -28,7 +28,7 @@ object ServiceState {
 
     suspend fun awaitRunTime(): Long = machine.awaitRunTime()
 
-    fun requestStart(): Deferred<Boolean> = machine.requestStart()
+    internal fun requestStart(): Deferred<StartOutcome> = machine.requestStart()
 
     fun requestStop(): Deferred<Boolean> = machine.requestStop()
 

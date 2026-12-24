@@ -64,6 +64,31 @@ void main() {
     await statistics.flush().catchError((Object _) {});
   });
 
+  test(
+    'totals-only polls never account for stale connection metadata again',
+    () {
+      trafficSample(core, connections: [trafficConnection()]);
+      core.trafficUpdate.value = CoreTrafficUpdate(
+        session: 1,
+        totals: const TrafficAmount(150, 250),
+        totalsOnly: true,
+        connections: [
+          trafficConnection(app: 'cached', upload: 1000, download: 2000),
+        ],
+      );
+      expect(statistics.usage(TrafficPeriod.today).total, 400);
+      trafficSample(
+        core,
+        counters: [const ConnectionTrafficCounter('one', 150, 250)],
+      );
+      final app = statistics
+          .ranking(TrafficDimension.application, TrafficPeriod.today)
+          .single;
+      expect(app.name, 'Browser');
+      expect(app.usage.total, 400);
+    },
+  );
+
   Future<void> usePreferences(
     _Preferences preferences, {
     int maxKeys = 500,

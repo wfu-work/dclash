@@ -10,7 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../domains/clash_connection.dart';
 import '../domains/traffic_statistics.dart';
 import '../storage/local_json_store.dart';
-import 'core_service.dart';
+import 'core_ports.dart';
 
 class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
   TrafficStatisticsService(
@@ -33,7 +33,7 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
   // Labels cannot collide with native names, which have NULs stripped.
   static const unknown = '\u0000unknown';
   static const other = '\u0000other';
-  final CoreService core;
+  final CoreTelemetryPort core;
   final bool memoryOnly;
   final SharedPreferences? preferences;
   final Directory? directory;
@@ -50,6 +50,7 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
   Future<void> _writes = Future.value();
   Timer? _saveTimer, _dateTimer;
   int? _session;
+  (String, int)? _prunedFor;
   TrafficAmount? _lastTotals;
   DateTime? _forgottenBefore;
   bool _initialized = false, _closed = false;
@@ -166,8 +167,9 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
     }
     seed = seed || _seedAfterOptOut;
     _seedAfterOptOut = false;
-    final date = _key(today);
-    var changed = _prune();
+    final todayLocal = today;
+    final date = _key(todayLocal);
+    var changed = _prune(todayLocal);
     if (update.totals case final totals?
         when totals.upload >= 0 && totals.download >= 0) {
       final previous = _lastTotals;
@@ -184,6 +186,10 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
           changed = true;
         }
       }
+    }
+    if (update.totalsOnly && !seed) {
+      if (changed) _changed();
+      return;
     }
     for (final connection in update.connections) {
       changed =
@@ -292,16 +298,14 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
   static String _key(DateTime date) =>
       '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
-  bool _prune() {
+  bool _prune([DateTime? date]) {
+    final day = date ?? today;
+    final last = _key(day);
+    final days = core.settings.observability.historyRetentionDays;
+    if (_prunedFor == (last, days)) return false;
+    _prunedFor = (last, days);
     final length = _days.length;
-    final first = _key(
-      DateTime(
-        today.year,
-        today.month,
-        today.day - (core.settings.observability.historyRetentionDays) + 1,
-      ),
-    );
-    final last = _key(today);
+    final first = _key(DateTime(day.year, day.month, day.day - days + 1));
     _days.removeWhere(
       (key, _) => key.compareTo(first) < 0 || key.compareTo(last) > 0,
     );

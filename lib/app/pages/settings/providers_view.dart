@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../configs/app_services_bridge.dart';
-import '../../../services/core_service.dart';
+import '../../../services/core_ports.dart';
 import '../../widgets/app_widgets.dart';
 
 class ProvidersView extends StatelessWidget {
   const ProvidersView({super.key, this.core});
-  final CoreService? core;
+  final CoreProviderPort? core;
 
   @override
   Widget build(BuildContext context) {
@@ -56,7 +56,7 @@ class ProvidersView extends StatelessWidget {
 class _ProviderRow extends StatefulWidget {
   const _ProviderRow({required this.item, required this.core});
   final Map<String, dynamic> item;
-  final CoreService core;
+  final CoreProviderPort core;
   @override
   State<_ProviderRow> createState() => _ProviderRowState();
 }
@@ -96,7 +96,7 @@ class _ProviderRowState extends State<_ProviderRow> {
 class _GeoRow extends StatefulWidget {
   const _GeoRow({required this.name, required this.core});
   final String name;
-  final CoreService core;
+  final CoreProviderPort core;
   @override
   State<_GeoRow> createState() => _GeoRowState();
 }

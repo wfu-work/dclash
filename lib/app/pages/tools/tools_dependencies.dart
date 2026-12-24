@@ -1,7 +1,8 @@
 import 'package:get/get.dart';
 
 import '../../../configs/app_services.dart';
-import '../../../services/core_service.dart';
+import '../../../configs/app_services_bridge.dart';
+import '../../../services/core_ports.dart';
 import '../../../services/diagnostic_report_service.dart';
 import '../../../services/health_history_service.dart';
 import '../../../services/network_timeline_service.dart';
@@ -35,7 +36,7 @@ class ToolsDependencies {
 
   /// Compatibility path for standalone feature tests and embedded callers.
   factory ToolsDependencies.fromGetX() => ToolsDependencies(
-    core: Get.find<CoreService>(),
+    core: coreFromGetX(),
     healthHistory: _find<HealthHistoryService>(),
     trafficStatistics: _find<TrafficStatisticsService>(),
     timeline: _find<NetworkTimelineService>(),
@@ -44,7 +45,7 @@ class ToolsDependencies {
     scripts: _find<ScriptLibraryService>(),
   );
 
-  final CoreService core;
+  final CoreToolsPort core;
   final HealthHistoryService? healthHistory;
   final TrafficStatisticsService? trafficStatistics;
   final NetworkTimelineService? timeline;

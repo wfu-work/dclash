@@ -39,7 +39,7 @@ class AppearanceView extends GetView<SettingsController> {
                         }, size: 18),
                         label: Text(mode.tr),
                         selected:
-                            controller.settings.fields['themeMode'] == mode,
+                            controller.settings.appearance.themeMode == mode,
                         onSelected: (_) => _set(context, 'themeMode', mode),
                       ),
                   ],
@@ -64,7 +64,7 @@ class AppearanceView extends GetView<SettingsController> {
                         ),
                         label: Text(entry.key.tr),
                         selected:
-                            controller.settings.fields['accent'] == entry.key,
+                            controller.settings.appearance.accent == entry.key,
                         onSelected: (_) => _set(context, 'accent', entry.key),
                       ),
                   ],
@@ -85,16 +85,14 @@ class AppearanceView extends GetView<SettingsController> {
                       icon: AppIcons.dashboardLayout,
                       trailing: AppSwitch(
                         key: const ValueKey('floatingCardLayoutSwitch'),
-                        value:
-                            controller.settings.fields['floatingCardLayout'] !=
-                            false,
+                        value: controller.settings.floatingCardLayout,
                         onChanged: (value) =>
                             _set(context, 'floatingCardLayout', value),
                       ),
                     ),
                   _MotionPreferenceRow(
                     value: AppMotionMode.fromValue(
-                      controller.settings.fields['motionPreference'],
+                      controller.settings.appearance.motionPreference,
                     ),
                     onChanged: (mode) =>
                         _set(context, 'motionPreference', mode.value),
@@ -104,7 +102,7 @@ class AppearanceView extends GetView<SettingsController> {
                     subtitle: 'pureBlackHint'.tr,
                     icon: AppIcons.contrast,
                     trailing: AppSwitch(
-                      value: controller.settings.fields['pureBlack'] == true,
+                      value: controller.settings.appearance.pureBlack == true,
                       onChanged: (value) => _set(context, 'pureBlack', value),
                     ),
                   ),
@@ -114,7 +112,8 @@ class AppearanceView extends GetView<SettingsController> {
                           ? 'systemFont'.tr
                           : 'JetBrains Mono',
                       icon: AppIcons.typography,
-                      trailing: controller.settings.fields['fontFamily'] == font
+                      trailing:
+                          controller.settings.appearance.fontFamily == font
                           ? AppIcon(
                               AppIcons.check,
                               color: Theme.of(context).colorScheme.primary,
@@ -134,7 +133,7 @@ class AppearanceView extends GetView<SettingsController> {
                   for (final locale in ['zh_CN', 'en_US'])
                     AppSettingsRow(
                       title: locale.tr,
-                      trailing: controller.settings.fields['locale'] == locale
+                      trailing: controller.settings.appearance.locale == locale
                           ? AppIcon(
                               AppIcons.check,
                               color: Theme.of(context).colorScheme.primary,

@@ -118,9 +118,13 @@ cd android
 
 Both saved-state and Flutter starts wait for permission and service binding
 before calling Go's `startListener`. A boolean `result: true` allows Kotlin to
-publish a start timestamp. An error or invalid response triggers cleanup. For
-a listener error the `stopped` notification includes the command revision, code
-and message. Dart ignores stale revisions and accepts legacy integer events.
+publish a start timestamp. An error or invalid response triggers cleanup. The
+`start` and `stop` replies include the command revision plus `started` or
+`stopped` after the transition settles. Start failures return a code and
+message to the waiting caller. A superseded permission prompt cannot restart
+the service. Tile failures and unexpected service exits use `stopped` events.
+Dart rejects mismatched replies, ignores stale events and polls `getRunTime`
+only for older hosts that return a boolean receipt.
 
 The host tests cover permission denial, interrupted starts, malformed replies,
 and a simulated port conflict followed by retry in proxy and TUN modes. The Go

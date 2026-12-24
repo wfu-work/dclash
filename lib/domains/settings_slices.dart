@@ -5,7 +5,6 @@ class AppearanceSettings {
     required this.themeMode,
     required this.accent,
     required this.pureBlack,
-    required this.floatingCardLayout,
     required this.motionPreference,
     required this.fontFamily,
     required this.locale,
@@ -16,7 +15,6 @@ class AppearanceSettings {
         themeMode: fields['themeMode'] as String? ?? 'system',
         accent: fields['accent'] as String? ?? 'blue',
         pureBlack: fields['pureBlack'] == true,
-        floatingCardLayout: fields['floatingCardLayout'] != false,
         motionPreference: fields['motionPreference'] as String? ?? 'system',
         fontFamily: fields['fontFamily'] as String? ?? 'system',
         locale: fields['locale'] as String? ?? 'zh_CN',
@@ -25,7 +23,6 @@ class AppearanceSettings {
   final String themeMode;
   final String accent;
   final bool pureBlack;
-  final bool floatingCardLayout;
   final String motionPreference;
   final String fontFamily;
   final String locale;
@@ -36,7 +33,6 @@ class AppearanceSettings {
       other.themeMode == themeMode &&
       other.accent == accent &&
       other.pureBlack == pureBlack &&
-      other.floatingCardLayout == floatingCardLayout &&
       other.motionPreference == motionPreference &&
       other.fontFamily == fontFamily &&
       other.locale == locale;
@@ -46,7 +42,6 @@ class AppearanceSettings {
     themeMode,
     accent,
     pureBlack,
-    floatingCardLayout,
     motionPreference,
     fontFamily,
     locale,
@@ -274,3 +269,48 @@ bool _listEquals(List<String> a, List<String> b) {
   }
   return true;
 }
+
+/// View preferences are independent of the active core configuration.
+typedef ProxyViewSettings = ({
+  String sort,
+  String layout,
+  bool hideUnavailable,
+});
+
+ProxyViewSettings proxyViewSettings(Map<String, dynamic> values) => (
+  sort: values['proxySort'] as String,
+  layout: values['proxyLayout'] as String,
+  hideUnavailable: values['hideUnavailable'] as bool,
+);
+
+typedef TraySettings = ({
+  String mode,
+  bool systemProxy,
+  bool tunEnabled,
+  bool allowLan,
+  bool minimizeToTray,
+  bool launchAtLogin,
+});
+
+TraySettings traySettings(Map<String, dynamic> values) => (
+  mode: values['mode'] as String,
+  systemProxy: values['systemProxy'] as bool,
+  tunEnabled: values['tunEnabled'] as bool,
+  allowLan: values['allowLan'] as bool,
+  minimizeToTray: values['minimizeToTray'] as bool,
+  launchAtLogin: values['launchAtLogin'] as bool,
+);
+
+typedef ShortcutSettings = ({
+  bool enabled,
+  String window,
+  String connection,
+  String mode,
+});
+
+ShortcutSettings shortcutSettings(Map<String, dynamic> values) => (
+  enabled: values['shortcutsEnabled'] as bool,
+  window: values['shortcutWindow'] as String,
+  connection: values['shortcutConnection'] as String,
+  mode: values['shortcutMode'] as String,
+);

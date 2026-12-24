@@ -1,7 +1,8 @@
 import 'package:get/get.dart';
 
 import '../../../configs/app_services.dart';
-import '../../../services/core_service.dart';
+import '../../../configs/app_services_bridge.dart';
+import '../../../services/core_ports.dart';
 import '../../../services/settings_service.dart';
 
 /// Services used by the proxies feature.
@@ -13,10 +14,10 @@ class ProxiesDependencies {
 
   /// Compatibility path for standalone routes and legacy tests.
   factory ProxiesDependencies.fromGetX() => ProxiesDependencies(
-    core: Get.find<CoreService>(),
+    core: coreFromGetX(),
     settings: Get.find<SettingsService>(),
   );
 
-  final CoreService core;
+  final CoreProxyPort core;
   final SettingsService settings;
 }

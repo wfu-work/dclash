@@ -155,7 +155,7 @@ class ProxiesView extends GetView<ProxiesController> {
   );
 
   Widget _modeBar(BuildContext context) => Obx(() {
-    final current = switch (_settings.fields['mode']) {
+    final current = switch (_settings.network.mode) {
       'global' => 'global',
       'direct' => 'direct',
       _ => 'rule',

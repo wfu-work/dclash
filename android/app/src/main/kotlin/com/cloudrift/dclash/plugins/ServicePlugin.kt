@@ -14,6 +14,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -121,15 +122,35 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     }
 
     private fun start(call: MethodCall, result: MethodChannel.Result) {
-        commandRevision = call.arguments as? Int ?: commandRevision
-        ServiceState.requestStart()
-        result.success(true)
+        val revision = call.arguments as? Int ?: commandRevision
+        commandRevision = revision
+        // Claim the intent on the platform thread, before the next call can
+        // overtake it. Only the wait for permission/binding is asynchronous.
+        val pending = ServiceState.requestStart()
+        respond(result, "android_start") { pending.await().reply(revision) }
     }
 
     private fun stop(call: MethodCall, result: MethodChannel.Result) {
-        commandRevision = call.arguments as? Int ?: commandRevision
-        ServiceState.requestStop()
-        result.success(true)
+        val revision = call.arguments as? Int ?: commandRevision
+        commandRevision = revision
+        val pending = ServiceState.requestStop()
+        respond(result, "android_stop") {
+            mapOf("revision" to revision, "stopped" to pending.await())
+        }
+    }
+
+    private fun respond(result: MethodChannel.Result, code: String, awaitReply: suspend () -> Any) {
+        scope.launch {
+            val reply = try {
+                awaitReply()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                result.error(code, error.message, null)
+                return@launch
+            }
+            result.success(reply)
+        }
     }
 
     // Read on the platform thread, where start and stop arrive: revision and intent are one instant.

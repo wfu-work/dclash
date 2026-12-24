@@ -10,7 +10,7 @@ import '../domains/diagnostic_privacy.dart';
 import '../domains/network_health.dart';
 import '../domains/network_timeline.dart';
 import '../storage/local_json_store.dart';
-import 'core_service.dart';
+import 'core_ports.dart';
 import 'health_history_service.dart';
 import 'settings_service.dart';
 import 'traffic_statistics_service.dart';
@@ -33,7 +33,7 @@ class NetworkTimelineService extends GetxService {
 
   static const storageKey = 'cloudrift.network-timeline.v1';
   static const storageFilename = 'network_timeline.v1.json';
-  final CoreService core;
+  final CoreTelemetryPort core;
   final SettingsService settings;
   final HealthHistoryService health;
   final TrafficStatisticsService traffic;

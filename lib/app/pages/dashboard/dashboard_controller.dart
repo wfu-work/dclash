@@ -2,16 +2,17 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:get/get.dart';
 
 import '../../../platform/port_conflict.dart';
-import '../../../services/core_service.dart';
+import '../../../services/core_ports.dart';
 import '../../../services/profile_service.dart';
 import '../../../services/settings_service.dart';
 
 class DashboardController extends GetxController {
   DashboardController(this.core, this.profiles, this.settings);
-  final CoreService core;
+  final CoreDashboardPort core;
   final ProfileService profiles;
   final SettingsService settings;
   final uploadHistory = <double>[0].obs;
@@ -26,7 +27,7 @@ class DashboardController extends GetxController {
   Timer? _timer;
   Worker? _routeWorker;
   int _probeGeneration = 0;
-  String _route = '';
+  List<String> _route = const [];
 
   @override
   void onInit() {
@@ -36,7 +37,7 @@ class DashboardController extends GetxController {
       _,
     ) {
       final route = _routeFingerprint();
-      if (_route == route) return;
+      if (listEquals(_route, route)) return;
       _route = route;
       _probeGeneration++;
       outboundIp.value = '';
@@ -55,15 +56,21 @@ class DashboardController extends GetxController {
     });
   }
 
-  String _routeFingerprint() => jsonEncode([
+  List<String> _routeFingerprint() => [
     core.status.value.name,
-    settings.fields['mode'],
-    for (final group in core.groups) [group.name, group.selected],
-  ]);
+    settings.network.mode,
+    for (final group in core.groups) ...[group.name, group.selected],
+  ];
 
   void _append(RxList<double> values, double value) {
-    final next = [...values, value];
-    values.assignAll(next.length > 45 ? next.sublist(next.length - 45) : next);
+    const limit = 45;
+    if (values.length == limit && values.every((sample) => sample == value)) {
+      return;
+    }
+    values.value = [
+      if (values.length == limit) ...values.skip(1) else ...values,
+      value,
+    ];
   }
 
   Future<void> toggle() async {
@@ -146,7 +153,7 @@ class DashboardController extends GetxController {
         timeout: 8000,
       );
       if (!isClosed && generation == _probeGeneration) {
-        serviceChecks.assignAll(items);
+        serviceChecks.value = List.of(items);
       }
     } finally {
       if (generation == _probeGeneration) checkingServices.value = false;

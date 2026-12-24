@@ -2,14 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:yaml/yaml.dart';
 
-import '../../../services/core_service.dart';
+import '../../../services/core_ports.dart';
 import '../../../services/settings_service.dart';
 import '../../../services/desktop_shortcut_service.dart';
 
 class SettingsController extends GetxController {
   SettingsController(this.settings, this.core, {this.shortcuts});
   final SettingsService settings;
-  final CoreService core;
+  final CoreSettingsPort core;
   final DesktopShortcutService? shortcuts;
   final saving = false.obs;
 
