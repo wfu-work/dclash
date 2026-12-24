@@ -284,6 +284,8 @@ ProxyViewSettings proxyViewSettings(Map<String, dynamic> values) => (
 );
 
 typedef TraySettings = ({
+  String themeMode,
+  String accent,
   String mode,
   bool systemProxy,
   bool tunEnabled,
@@ -293,6 +295,8 @@ typedef TraySettings = ({
 });
 
 TraySettings traySettings(Map<String, dynamic> values) => (
+  themeMode: values['themeMode'] as String,
+  accent: values['accent'] as String,
   mode: values['mode'] as String,
   systemProxy: values['systemProxy'] as bool,
   tunEnabled: values['tunEnabled'] as bool,

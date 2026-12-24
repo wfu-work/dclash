@@ -50,6 +50,20 @@ a shortcut or a measured latency:
 
 AppIndicator menus travel over dbusmenu, which carries no column for free text, hence the Linux fallback.
 
+## Menu appearance
+
+`TraySpec.menuTheme` accepts `TrayMenuTheme.system`, `.light` and `.dark`.
+macOS applies the appearance to the menu and all its children. Windows
+uses the display DPI and checks the system app theme on each open. High
+contrast settings take precedence. Linux AppIndicator sends the menu to
+the desktop shell, which chooses its own colors and checkmark style.
+
+`menuAccent` is a 24-bit RGB value. A menu item's optional `icon` refers to
+an immutable 48 × 48 alpha mask in `menuIcons`. Share one map across menu
+updates. The native renderers tint the masks. A checkbox with `isSwitch`
+shows a trailing switch, while a regular checkbox represents a selection.
+Use a disabled action with `statusTone` and a text detail for a status row.
+
 ## Events
 
 `Tray.instance.events` is a broadcast stream of `TrayIconActivated`, `TrayMenuRequested` and

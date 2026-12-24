@@ -49,8 +49,15 @@ public class TrayPlugin: NSObject, FlutterPlugin {
         item.setTitle(arguments["title"] as? String ?? "")
 
         if let items = arguments["menu"] as? [[String: Any]] {
+            let masks = arguments["menuIcons"] as? [String: FlutterStandardTypedData] ?? [:]
+            let style = TrayMenuStyle(
+                theme: arguments["menuTheme"] as? String,
+                accent: arguments["menuAccent"] as? Int,
+                masks: masks.mapValues { $0.data }
+            )
             menu = TrayMenu(
                 items: items,
+                style: style,
                 onSelect: { [weak self] id in
                     self?.channel.invokeMethod("onMenuItemSelected", arguments: ["id": id])
                 },

@@ -36,6 +36,7 @@ final class Tray {
   Map<int, TrayMenuItem> _itemsById = const {};
   Future<void> _queue = Future<void>.value();
   String? _signature;
+  Map<String, Uint8List> _menuIcons = const {};
   String _title = '';
   String _requestedTitle = '';
   bool _isVisible = false;
@@ -67,6 +68,7 @@ final class Tray {
   @visibleForTesting
   void resetForTesting() {
     _itemsById = const {};
+    _menuIcons = const {};
     _queue = Future<void>.value();
     _signature = null;
     _title = '';
@@ -91,7 +93,9 @@ final class Tray {
       return;
     }
     final encoded = TrayCodec.encode(spec);
-    if (_isVisible && encoded.signature == _signature) {
+    if (_isVisible &&
+        encoded.signature == _signature &&
+        mapEquals(_menuIcons, spec.menuIcons)) {
       _itemsById = encoded.itemsById;
       return;
     }
@@ -102,6 +106,9 @@ final class Tray {
           'toolTip': encoded.toolTip,
           'title': _title,
           'menu': encoded.menu,
+          'menuTheme': spec.menuTheme.name,
+          'menuAccent': spec.menuAccent,
+          'menuIcons': spec.menuIcons,
         });
     if (isApplied != true) {
       _signature = null;
@@ -109,6 +116,7 @@ final class Tray {
     }
     _itemsById = encoded.itemsById;
     _signature = encoded.signature;
+    _menuIcons = spec.menuIcons;
     _isVisible = true;
   }
 
@@ -128,6 +136,7 @@ final class Tray {
 
   Future<void> _hide() async {
     _itemsById = const {};
+    _menuIcons = const {};
     _signature = null;
     _title = '';
     if (!_isVisible) {
@@ -161,9 +170,9 @@ final class Tray {
           return;
         }
         switch (item) {
-          case TrayMenuAction(:final onSelected):
-            onSelected?.call();
-          case TrayMenuCheckbox(:final onSelected):
+          case TrayMenuAction(:final onSelected, :final enabled):
+          case TrayMenuCheckbox(:final onSelected, :final enabled):
+            if (!enabled) return;
             onSelected?.call();
           case TrayMenuSubmenu():
           case TrayMenuSeparator():

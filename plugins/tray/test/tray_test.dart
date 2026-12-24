@@ -58,6 +58,69 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  test(
+    'theme, accent and menu template changes invalidate a visible menu',
+    () async {
+      final mask = Uint8List(48 * 48);
+      TraySpec spec(TrayMenuTheme theme, int accent, {bool icons = true}) =>
+          TraySpec(
+            icon: const TrayIcon.asset('assets/icon.ico'),
+            menuTheme: theme,
+            menuAccent: accent,
+            menuIcons: icons ? {'cloud': mask} : const {},
+            menu: const [
+              TrayMenuAction(
+                label: 'Cloudrift',
+                icon: 'cloud',
+                statusTone: TrayStatusTone.success,
+                enabled: false,
+              ),
+              TrayMenuCheckbox(label: 'Proxy', checked: true, isSwitch: true),
+            ],
+          );
+      await Tray.instance.show(spec(TrayMenuTheme.system, 1));
+      await Tray.instance.show(spec(TrayMenuTheme.system, 1));
+      await Tray.instance.show(spec(TrayMenuTheme.dark, 1));
+      await Tray.instance.show(spec(TrayMenuTheme.dark, 2));
+      expect(showCount(), 3);
+      final args = calls.last.arguments as Map;
+      expect(args['menuTheme'], 'dark');
+      expect(args['menuAccent'], 2);
+      expect((args['menuIcons'] as Map)['cloud'], mask);
+      final rows = (args['menu'] as List).cast<Map>();
+      expect(rows.first['statusTone'], 'success');
+      expect(rows.first['icon'], 'cloud');
+      expect(rows.last['isSwitch'], isTrue);
+      await Tray.instance.show(spec(TrayMenuTheme.dark, 2, icons: false));
+      expect(showCount(), 4);
+    },
+  );
+
+  test('disabled controls ignore platform selections', () async {
+    var selected = 0;
+    await Tray.instance.show(
+      _spec(
+        menu: [
+          TrayMenuAction(
+            label: 'status',
+            enabled: false,
+            onSelected: () => selected++,
+          ),
+          TrayMenuCheckbox(
+            label: 'proxy',
+            checked: true,
+            enabled: false,
+            onSelected: () => selected++,
+          ),
+        ],
+      ),
+    );
+    for (final id in [1024, 1025]) {
+      await _emit('onMenuItemSelected', <String, Object?>{'id': id});
+    }
+    expect(selected, 0);
+  });
+
   test('a rejected show stays invisible and is retried', () async {
     showResult = false;
     await Tray.instance.show(_spec());

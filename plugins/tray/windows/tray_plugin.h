@@ -13,6 +13,8 @@
 #include <optional>
 #include <string>
 
+#include "tray_menu_renderer.h"
+
 namespace tray {
 
 class TrayPlugin : public flutter::Plugin {
@@ -53,6 +55,7 @@ class TrayPlugin : public flutter::Plugin {
 
   NOTIFYICONDATAW icon_data_{};
   HMENU menu_ = nullptr;
+  TrayMenuRenderer renderer_;
   std::wstring tool_tip_;
   bool visible_ = false;
   bool icon_requested_ = false;

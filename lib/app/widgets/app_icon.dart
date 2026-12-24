@@ -100,15 +100,7 @@ class _AppIconPainter extends CustomPainter {
     final paint = Paint()
       ..color = color
       ..blendMode = blendMode;
-    if (geometry.fill != null) canvas.drawPath(geometry.fill!, paint);
-    canvas.drawPath(
-      geometry.outline,
-      paint
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
-    );
+    geometry.paint(canvas, paint, strokeWidth);
     canvas.restore();
   }
 

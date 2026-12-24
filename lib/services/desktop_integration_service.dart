@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -7,10 +8,12 @@ import 'package:proxy/proxy.dart';
 import 'package:tray/tray.dart';
 import 'package:window/window.dart';
 
+import '../configs/theme/app_theme.dart';
 import '../domains/clash_connection.dart';
 import '../domains/core_status.dart';
 import '../platform/core_rpc.dart';
 import 'core_ports.dart';
+import 'desktop_tray_icons.dart';
 import 'settings_service.dart';
 
 /// Labels used by the native tray menu.
@@ -23,6 +26,10 @@ abstract final class DesktopTrayText {
     'hideWindow': '隐藏窗口',
     'showWindow': '显示窗口',
     'status': '运行状态',
+    'theme': '外观',
+    'system': '跟随系统',
+    'light': '浅色',
+    'dark': '深色',
     'stopped': '未连接',
     'starting': '正在连接',
     'running': '运行中',
@@ -222,126 +229,177 @@ class DesktopIntegrationService extends GetxService with WindowListener {
 
   Future<void> _updateTray() async {
     if (_quitting || preview) return;
-    await Tray.instance.show(
-      TraySpec(
-        icon: TrayIcon.asset(
-          Platform.isWindows
-              ? 'assets/brand/tray.ico'
-              : Platform.isMacOS
-              ? 'assets/brand/tray_template.png'
-              : 'assets/brand/tray.png',
-          isTemplate: Platform.isMacOS,
-          size: Platform.isMacOS ? 17 : 20,
-        ),
-        toolTip: 'dclash · ${DesktopTrayText.label(core.status.value.name)}',
-        menu: [
-          TrayMenuAction(
-            label: DesktopTrayText.label(
-              _windowVisible ? 'hideWindow' : 'showWindow',
-            ),
-            onSelected: () => unawaited(
-              (_windowVisible ? _hideToTray() : _show()).catchError(_report),
-            ),
-          ),
-          const TrayMenuSeparator(),
-          TrayMenuAction(
-            label: DesktopTrayText.label('status'),
-            detail: DesktopTrayText.label(core.status.value.name),
-            enabled: false,
-          ),
-          TrayMenuAction(
-            label: DesktopTrayText.label(core.running ? 'stop' : 'start'),
-            enabled: !const [
-              CoreStatus.starting,
-              CoreStatus.stopping,
-            ].contains(core.status.value),
-            onSelected: () => unawaited(core.toggle().catchError(_report)),
-          ),
-          TrayMenuSubmenu(
-            label: DesktopTrayText.label('outboundMode'),
-            items: [
-              for (final mode in ['rule', 'global', 'direct'])
-                TrayMenuCheckbox(
-                  label: DesktopTrayText.label(mode),
-                  checked: settings.trayState.value.mode == mode,
-                  enabled: !_busy,
-                  onSelected: () =>
-                      unawaited(core.setMode(mode).catchError(_report)),
-                ),
-            ],
-          ),
-          if (core.groups.isNotEmpty) ...[
-            for (final group in core.groups)
-              if (group.selectable && group.nodes.isNotEmpty)
-                TrayMenuSubmenu(
-                  label: group.name,
-                  detail: group.selected,
-                  items: [
-                    for (final node in group.nodes)
-                      TrayMenuCheckbox(
-                        label: node.name,
-                        checked: node.name == group.selected,
-                        enabled: !_busy,
-                        onSelected: () => unawaited(
-                          core
-                              .selectProxy(group.name, node.name)
-                              .catchError(_report),
-                        ),
-                      ),
-                  ],
-                ),
-            const TrayMenuSeparator(),
-          ],
-          TrayMenuCheckbox(
-            label: DesktopTrayText.label('systemProxy'),
-            checked: settings.trayState.value.systemProxy,
-            enabled: !_busy,
-            onSelected: () => unawaited(
-              _setRuntimeSetting(
-                'systemProxy',
-                !settings.trayState.value.systemProxy,
-              ),
-            ),
-          ),
-          TrayMenuCheckbox(
-            label: DesktopTrayText.label('tun'),
-            checked: settings.trayState.value.tunEnabled,
-            enabled: !_busy,
-            onSelected: () => unawaited(
-              _setRuntimeSetting(
-                'tunEnabled',
-                !settings.trayState.value.tunEnabled,
-              ),
-            ),
-          ),
-          TrayMenuCheckbox(
-            label: DesktopTrayText.label('allowLan'),
-            checked: settings.trayState.value.allowLan,
-            enabled: !_busy,
-            onSelected: () => unawaited(
-              _setRuntimeSetting(
-                'allowLan',
-                !settings.trayState.value.allowLan,
-              ),
-            ),
-          ),
-          TrayMenuCheckbox(
-            label: DesktopTrayText.label('minimizeToTray'),
-            checked: settings.trayState.value.minimizeToTray,
-            onSelected: () => unawaited(_setMinimizeToTray()),
-          ),
-          TrayMenuCheckbox(
-            label: DesktopTrayText.label('launchAtLogin'),
-            checked: settings.trayState.value.launchAtLogin,
-            onSelected: () => unawaited(_setLaunchAtLogin()),
-          ),
-          const TrayMenuSeparator(),
-          TrayMenuAction(
-            label: DesktopTrayText.label('quit'),
-            onSelected: () => unawaited(quit()),
-          ),
-        ],
+    Map<String, Uint8List> icons = const {};
+    if (Platform.isMacOS || Platform.isWindows) {
+      try {
+        icons = await DesktopTrayIcons.masks;
+      } on Object catch (error) {
+        // An unavailable decoration must never prevent restoring a hidden app.
+        _report(error);
+      }
+    }
+    if (_quitting || !_ready) return;
+    await Tray.instance.show(buildTraySpec(menuIcons: icons));
+  }
+
+  @visibleForTesting
+  TraySpec buildTraySpec({Map<String, Uint8List> menuIcons = const {}}) {
+    final state = settings.trayState.value;
+    final status = core.status.value;
+    final accent = AppTheme.accents[state.accent] ?? AppTheme.accents['blue']!;
+    return TraySpec(
+      menuIcons: menuIcons,
+      menuTheme: TrayMenuTheme.values.byName(state.themeMode),
+      menuAccent: accent.toARGB32() & 0xffffff,
+      icon: TrayIcon.asset(
+        Platform.isWindows
+            ? 'assets/brand/tray.ico'
+            : Platform.isMacOS
+            ? 'assets/brand/tray_template.png'
+            : 'assets/brand/tray.png',
+        isTemplate: Platform.isMacOS,
+        size: Platform.isMacOS ? 17 : 20,
       ),
+      toolTip: '云渡 Cloudrift · ${DesktopTrayText.label(status.name)}',
+      menu: [
+        TrayMenuAction(
+          icon: 'cloud',
+          label: '云渡 Cloudrift',
+          detail: DesktopTrayText.label(status.name),
+          statusTone: switch (status) {
+            CoreStatus.running => TrayStatusTone.success,
+            CoreStatus.starting || CoreStatus.stopping => TrayStatusTone.busy,
+            CoreStatus.stopped => TrayStatusTone.neutral,
+            CoreStatus.failed => TrayStatusTone.error,
+          },
+          enabled: false,
+        ),
+        const TrayMenuSeparator(),
+        TrayMenuAction(
+          icon: 'power',
+          label: DesktopTrayText.label(core.running ? 'stop' : 'start'),
+          enabled: !_busy,
+          onSelected: () => unawaited(core.toggle().catchError(_report)),
+        ),
+        TrayMenuAction(
+          icon: _windowVisible ? 'hide' : 'show',
+          label: DesktopTrayText.label(
+            _windowVisible ? 'hideWindow' : 'showWindow',
+          ),
+          onSelected: () => unawaited(
+            (_windowVisible ? _hideToTray() : _show()).catchError(_report),
+          ),
+        ),
+        const TrayMenuSeparator(),
+        TrayMenuSubmenu(
+          icon: 'route',
+          label: DesktopTrayText.label('outboundMode'),
+          detail: DesktopTrayText.label(state.mode),
+          items: [
+            for (final mode in ['rule', 'global', 'direct'])
+              TrayMenuCheckbox(
+                label: DesktopTrayText.label(mode),
+                checked: state.mode == mode,
+                enabled: !_busy,
+                onSelected: () =>
+                    unawaited(core.setMode(mode).catchError(_report)),
+              ),
+          ],
+        ),
+        for (final group in core.groups)
+          if (group.selectable && group.nodes.isNotEmpty)
+            TrayMenuSubmenu(
+              icon: 'server',
+              label: group.name,
+              detail: group.selected,
+              items: [
+                for (final node in group.nodes)
+                  TrayMenuCheckbox(
+                    label: node.name,
+                    checked: node.name == group.selected,
+                    enabled: !_busy,
+                    onSelected: () => unawaited(
+                      core
+                          .selectProxy(group.name, node.name)
+                          .catchError(_report),
+                    ),
+                  ),
+              ],
+            ),
+        const TrayMenuSeparator(),
+        TrayMenuCheckbox(
+          icon: 'globe',
+          isSwitch: true,
+          label: DesktopTrayText.label('systemProxy'),
+          checked: state.systemProxy,
+          enabled: !_busy,
+          onSelected: () => unawaited(
+            _setRuntimeSetting(
+              'systemProxy',
+              !settings.trayState.value.systemProxy,
+            ),
+          ),
+        ),
+        TrayMenuCheckbox(
+          icon: 'shield',
+          isSwitch: true,
+          label: DesktopTrayText.label('tun'),
+          checked: state.tunEnabled,
+          enabled: !_busy,
+          onSelected: () => unawaited(
+            _setRuntimeSetting(
+              'tunEnabled',
+              !settings.trayState.value.tunEnabled,
+            ),
+          ),
+        ),
+        TrayMenuCheckbox(
+          icon: 'network',
+          isSwitch: true,
+          label: DesktopTrayText.label('allowLan'),
+          checked: state.allowLan,
+          enabled: !_busy,
+          onSelected: () => unawaited(
+            _setRuntimeSetting('allowLan', !settings.trayState.value.allowLan),
+          ),
+        ),
+        const TrayMenuSeparator(),
+        TrayMenuSubmenu(
+          icon: 'theme',
+          label: DesktopTrayText.label('theme'),
+          detail: DesktopTrayText.label(state.themeMode),
+          items: [
+            for (final theme in TrayMenuTheme.values)
+              TrayMenuCheckbox(
+                label: DesktopTrayText.label(theme.name),
+                checked: state.themeMode == theme.name,
+                onSelected: () => unawaited(
+                  settings.set('themeMode', theme.name).catchError(_report),
+                ),
+              ),
+          ],
+        ),
+        TrayMenuCheckbox(
+          icon: 'minimize',
+          isSwitch: true,
+          label: DesktopTrayText.label('minimizeToTray'),
+          checked: state.minimizeToTray,
+          onSelected: () => unawaited(_setMinimizeToTray()),
+        ),
+        TrayMenuCheckbox(
+          icon: 'startup',
+          isSwitch: true,
+          label: DesktopTrayText.label('launchAtLogin'),
+          checked: state.launchAtLogin,
+          onSelected: () => unawaited(_setLaunchAtLogin()),
+        ),
+        const TrayMenuSeparator(),
+        TrayMenuAction(
+          icon: 'quit',
+          label: DesktopTrayText.label('quit'),
+          onSelected: () => unawaited(quit()),
+        ),
+      ],
     );
   }
 

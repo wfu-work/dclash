@@ -26,12 +26,15 @@ jobs:
         run: flutter pub get
       - name: Analyze application code
         run: flutter analyze --no-pub
-      - name: Analyze proxy and setup hook packages
+      - name: Analyze tray, proxy and setup hook packages
         run: |
+          flutter analyze --no-pub plugins/tray
           flutter analyze --no-pub plugins/proxy
           (cd plugins/setup/setup_hooks && dart pub get && dart analyze && dart test)
       - name: Run application tests
         run: dart tool/test.dart --no-pub --concurrency=2
+      - name: Run tray plugin tests
+        run: dart tool/test.dart --no-pub plugins/tray/test
       - name: Run proxy plugin tests
         run: flutter test --no-pub plugins/proxy/test
 

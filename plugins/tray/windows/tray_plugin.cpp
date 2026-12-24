@@ -128,17 +128,28 @@ void TrayPlugin::RebuildMenu(HMENU menu, const flutter::EncodableList& items) {
       continue;
     }
 
+    TrayMenuRenderer::Row row;
+    row.root = menu == menu_;
     if (*type == "separator") {
-      ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+      row.separator = true;
+      if (::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr)) {
+        renderer_.Attach(menu, std::move(row));
+      }
       continue;
     }
 
     const std::string* label = StringAt(*entry, "label");
-    std::wstring text = Utf16FromUtf8(label == nullptr ? "" : *label);
+    row.label = Utf16FromUtf8(label == nullptr ? "" : *label);
+    row.submenu = *type == "submenu";
+    row.toggle = BoolAt(*entry, "isSwitch", false);
+    if (const auto* icon = StringAt(*entry, "icon")) row.icon = *icon;
+    if (const auto* tone = StringAt(*entry, "statusTone")) row.tone = *tone;
+    std::wstring text = row.label;
     const std::string* detail = StringAt(*entry, "detail");
     if (detail != nullptr && !detail->empty()) {
       text += L'\t';
-      text += Utf16FromUtf8(*detail);
+      row.detail = Utf16FromUtf8(*detail);
+      text += row.detail;
     }
 
     UINT flags = MF_STRING;
@@ -161,7 +172,9 @@ void TrayPlugin::RebuildMenu(HMENU menu, const flutter::EncodableList& items) {
       item_id = reinterpret_cast<UINT_PTR>(submenu);
     }
 
-    ::AppendMenuW(menu, flags, item_id, text.c_str());
+    if (::AppendMenuW(menu, flags, item_id, text.c_str())) {
+      renderer_.Attach(menu, std::move(row));
+    }
   }
 }
 
@@ -194,6 +207,16 @@ bool TrayPlugin::Show(const flutter::EncodableMap& arguments) {
   if (items != nullptr) {
     if (menu_ == nullptr) {
       menu_ = ::CreatePopupMenu();
+    }
+    const auto* theme = StringAt(arguments, "menuTheme");
+    renderer_.Configure(theme ? *theme : "system",
+                        IntAt(arguments, "menuAccent", 0x246fe5));
+    if (const auto* masks = MapAt(arguments, "menuIcons")) {
+      for (const auto& [key, value] : *masks) {
+        const auto* name = std::get_if<std::string>(&key);
+        const auto* mask = std::get_if<std::vector<uint8_t>>(&value);
+        if (name && mask) renderer_.SetMask(*name, *mask);
+      }
     }
     RebuildMenu(menu_, *items);
   }
@@ -242,6 +265,7 @@ void TrayPlugin::Hide() {
     menu_ = nullptr;
   }
 
+  renderer_.Reset();
   tool_tip_.clear();
   visible_ = false;
 }
@@ -255,6 +279,8 @@ bool TrayPlugin::OpenMenu() {
   POINT cursor;
   ::GetCursorPos(&cursor);
 
+  const auto monitor = ::MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+  renderer_.Prepare(menu_, FlutterDesktopGetDpiForMonitor(monitor));
   ::SetForegroundWindow(window);
   const int command = ::TrackPopupMenu(
       menu_, TPM_BOTTOMALIGN | TPM_LEFTALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -273,6 +299,15 @@ std::optional<LRESULT> TrayPlugin::HandleWindowProc(HWND window,
                                                     UINT message,
                                                     WPARAM wparam,
                                                     LPARAM lparam) {
+  if (wparam == 0 && message == WM_MEASUREITEM &&
+      renderer_.Measure(reinterpret_cast<MEASUREITEMSTRUCT*>(lparam))) {
+    return TRUE;
+  }
+  if (wparam == 0 && message == WM_DRAWITEM &&
+      renderer_.Draw(reinterpret_cast<const DRAWITEMSTRUCT*>(lparam))) {
+    return TRUE;
+  }
+
   if (message == WM_DESTROY) {
     Hide();
     return std::nullopt;

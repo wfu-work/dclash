@@ -6,6 +6,8 @@ cmake_policy(VERSION 3.14...3.25)
 set(PLUGIN_NAME "tray_plugin")
 
 list(APPEND PLUGIN_SOURCES
+  "tray_menu_renderer.cpp"
+  "tray_menu_renderer.h"
   "tray_plugin.cpp"
   "tray_plugin.h"
 )

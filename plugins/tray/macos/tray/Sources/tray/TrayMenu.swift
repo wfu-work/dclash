@@ -1,20 +1,24 @@
 import AppKit
 
 final class TrayMenu: NSMenu, NSMenuDelegate {
+    private let style: TrayMenuStyle
     private let onSelect: (Int) -> Void
     private let onClose: (() -> Void)?
     private var contents: [TrayMenuItemView.Content?] = []
 
-    init(items: [[String: Any]], onSelect: @escaping (Int) -> Void, onClose: (() -> Void)? = nil) {
+    init(items: [[String: Any]], style: TrayMenuStyle,
+         onSelect: @escaping (Int) -> Void, onClose: (() -> Void)? = nil) {
+        self.style = style
         self.onSelect = onSelect
         self.onClose = onClose
         super.init(title: "")
+        appearance = style.appearance
         autoenablesItems = false
         delegate = self
         for entry in items {
             let item = makeItem(entry)
             addItem(item)
-            contents.append(item.isSeparatorItem ? nil : TrayMenu.content(entry, item))
+            contents.append(item.isSeparatorItem ? nil : content(entry, item))
         }
     }
 
@@ -43,7 +47,7 @@ final class TrayMenu: NSMenu, NSMenuDelegate {
 
         if type == "submenu" {
             let children = entry["items"] as? [[String: Any]] ?? []
-            setSubmenu(TrayMenu(items: children, onSelect: onSelect), for: item)
+            setSubmenu(TrayMenu(items: children, style: style, onSelect: onSelect), for: item)
         } else {
             item.target = self
             item.action = #selector(didSelectItem(_:))
@@ -51,10 +55,13 @@ final class TrayMenu: NSMenu, NSMenuDelegate {
         return item
     }
 
-    private static func content(_ entry: [String: Any], _ item: NSMenuItem) -> TrayMenuItemView.Content {
+    private func content(_ entry: [String: Any], _ item: NSMenuItem) -> TrayMenuItemView.Content {
         TrayMenuItemView.Content(
             label: item.title,
-            detail: detail(entry),
+            detail: Self.detail(entry),
+            icon: style.icons[entry["icon"] as? String ?? ""],
+            statusTone: entry["statusTone"] as? String,
+            isSwitch: entry["isSwitch"] as? Bool == true,
             checked: item.state == .on,
             enabled: item.isEnabled,
             hasSubmenu: item.hasSubmenu
@@ -68,7 +75,9 @@ final class TrayMenu: NSMenu, NSMenuDelegate {
         }
         for (item, content) in zip(items, contents) {
             if let content = content {
-                item.view = TrayMenuItemView(content: content)
+                item.view = TrayMenuItemView(
+                    content: content, style: style, isRoot: supermenu == nil
+                )
             }
         }
         contents = []

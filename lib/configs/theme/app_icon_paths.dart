@@ -10,6 +10,19 @@ class AppIconGeometry {
   const AppIconGeometry(this.outline, this.fill);
   final Path outline;
   final Path? fill;
+
+  /// The application and native tray templates use the same 24-unit paths.
+  void paint(Canvas canvas, Paint paint, double strokeWidth) {
+    if (fill != null) canvas.drawPath(fill!, paint);
+    canvas.drawPath(
+      outline,
+      paint
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
 }
 
 abstract final class AppIconPaths {

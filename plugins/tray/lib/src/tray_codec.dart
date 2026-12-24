@@ -39,6 +39,8 @@ abstract final class TrayCodec {
       signature: jsonEncode(<String, Object?>{
         'icon': icon,
         'toolTip': spec.toolTip,
+        'menuTheme': spec.menuTheme.name,
+        'menuAccent': spec.menuAccent,
         'menu': menu,
       }),
     );
@@ -58,7 +60,9 @@ abstract final class TrayCodec {
           <String, Object?>{
             'id': id,
             'type': 'action',
+            if (item.statusTone != null) 'statusTone': item.statusTone!.name,
             'label': label,
+            if (item.icon != null) 'icon': item.icon,
             if (detail != null && detail.isNotEmpty) 'detail': detail,
             'enabled': enabled,
           },
@@ -72,9 +76,11 @@ abstract final class TrayCodec {
             'id': id,
             'type': 'checkbox',
             'label': label,
+            if (item.icon != null) 'icon': item.icon,
             if (detail != null && detail.isNotEmpty) 'detail': detail,
             'enabled': enabled,
             'checked': checked,
+            if (item.isSwitch) 'isSwitch': true,
           },
         TrayMenuSubmenu(
           :final label,
@@ -86,6 +92,7 @@ abstract final class TrayCodec {
             'id': id,
             'type': 'submenu',
             'label': label,
+            if (item.icon != null) 'icon': item.icon,
             if (detail != null && detail.isNotEmpty) 'detail': detail,
             'enabled': enabled,
             'items': _encodeItems(items, sink, allocator),
