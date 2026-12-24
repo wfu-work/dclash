@@ -55,11 +55,10 @@ dclash 是一款使用 Flutter 构建的跨平台代理客户端，采用 GetX �
 
 ### 环境要求
 
-- Flutter 3.44 或更高版本
-- Dart 3.12 或更高版本
+- 当前锁定的依赖需要 Flutter 3.47 和 Dart 3.13 或更高版本，CI 使用 Flutter 3.47.7
 - Go 1.27 或更高版本
 - Rust 1.99 或更高版本
-- macOS 构建需要 Xcode；Android 构建需要 Android SDK 和 NDK
+- macOS 构建需要 Xcode。Android 构建使用 JDK 21、Android SDK 37 和 NDK 28.2.13676358，详见[原生构建说明](docs/native-runtime.md)
 - Linux 构建需要插件开发库；Debian / Ubuntu 可安装 `libnotify-dev` 和 `libkeybinder-3.0-dev`，分别供系统通知和全局快捷键使用
 
 首次构建会下载 Flutter、Go、Rust 和平台插件所需的依赖。

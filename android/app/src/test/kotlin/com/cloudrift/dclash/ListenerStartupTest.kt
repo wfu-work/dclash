@@ -136,6 +136,48 @@ class ListenerStartupTest {
         assertTrue(machine.requestStop().await())
     }
 
+    @Test
+    fun externalStopsPreserveReasonAndIgnoreSupersededDisconnects() = runBlocking {
+        val host = Host(this)
+        host.reply = """{"result":true}"""
+        val machine = ServiceStateMachine(host)
+        machine.syncSharedState(state(true))
+        assertEquals(StartOutcome.Started, machine.requestStart().await())
+        val old = machine.captureRequestToken()
+        machine.handleStopAction()
+        assertEquals(1, host.notifications)
+        assertNull(host.failure)
+        assertEquals(StartOutcome.Started, machine.requestStart().await())
+        host.runtime = null
+        machine.handleServiceLost(old)
+        assertTrue(machine.isRunRequested)
+        assertEquals(1, host.notifications)
+        machine.handleServiceLost(machine.captureRequestToken())
+        assertEquals("process_exit", host.failure?.code)
+        assertFalse(machine.isRunRequested)
+        assertEquals(StartOutcome.Started, machine.requestStart().await())
+        machine.handleVpnRevokeAction()
+        assertEquals("vpn_permission", host.failure?.code)
+        assertEquals(0L, machine.awaitRunTime())
+        assertEquals(3, host.notifications)
+    }
+
+    @Test
+    fun repeatedStartsAndStopsHonorOnlyTheLastIntent() = runBlocking {
+        val host = Host(this)
+        host.reply = """{"result":true}"""
+        val machine = ServiceStateMachine(host)
+        machine.syncSharedState(state(false))
+        val starts = List(50) { machine.requestStart().also { machine.requestStop() } }
+        val last = machine.requestStart()
+        starts.forEach { assertEquals(StartOutcome.Superseded, it.await()) }
+        assertEquals(StartOutcome.Started, last.await())
+        assertEquals(1, host.starts)
+        assertTrue(machine.requestStop().await())
+        assertEquals(0L, machine.awaitRunTime())
+        assertEquals(0, host.notifications)
+    }
+
     private class Prompt : AppGateway {
         lateinit var notification: (Boolean) -> Unit
         var localRequests = 0
@@ -164,6 +206,7 @@ class ListenerStartupTest {
     private class Host(override val scope: CoroutineScope) : ServiceStateHost {
         var reply = """{"error":{"code":"port_in_use","message":"mixed port busy"}}"""
         var failure: ListenerFailure? = null
+        var notifications = 0
         var stops = 0
         var starts = 0
         var permissionGranted = true
@@ -183,7 +226,10 @@ class ListenerStartupTest {
         override fun isLocalNetworkPermissionGranted() = true
         override fun tile(): TileGateway? = null
         override fun app(): AppGateway? = gateway
-        override fun notifyStopped(failure: ListenerFailure?) { this.failure = failure }
+        override fun notifyStopped(failure: ListenerFailure?) {
+            notifications++
+            this.failure = failure
+        }
         override suspend fun quickSetup(initParams: String, setupParams: String) = Result.success("")
         override suspend fun startService(options: VpnOptions): Boolean {
             starts++

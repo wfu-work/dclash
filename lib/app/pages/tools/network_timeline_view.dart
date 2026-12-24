@@ -88,7 +88,12 @@ class NetworkTimelineView extends StatelessWidget {
 }
 
 class DiagnosticReportView extends StatelessWidget {
-  const DiagnosticReportView({super.key, this.report});
+  const DiagnosticReportView({
+    super.key,
+    this.report,
+    this.fileExport = const FileExportService(),
+  });
+  final FileExportService fileExport;
 
   final DiagnosticReportService? report;
   DiagnosticReportService get _report =>
@@ -109,7 +114,7 @@ class DiagnosticReportView extends StatelessWidget {
         RegExp(r'[-:.]'),
         '',
       );
-      final exported = await const FileExportService().saveBytes(
+      final exported = await fileExport.saveBytes(
         dialogTitle: 'diagnosticReportExport'.tr,
         fileName: 'dclash-diagnostic-report-$stamp.zip',
         bytes: _report.buildArchive(),

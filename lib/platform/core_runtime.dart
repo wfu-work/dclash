@@ -384,6 +384,11 @@ class AndroidCoreRuntime implements CoreRuntime {
       final details = call.arguments;
       final revision = details is Map ? details['revision'] : details;
       if (call.method == 'stopped' && _wanted && revision == _revision) {
+        if (details is Map && details['requested'] == true) {
+          _wanted = false;
+          _events.add({'type': 'stopped'});
+          return;
+        }
         final failure = details is Map && details['code'] is String
             ? CoreException(
                 details['code'] as String,

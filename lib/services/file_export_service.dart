@@ -2,43 +2,22 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
-
+import '../platform/file_dialogs.dart';
 import '../storage/atomic_file.dart';
 
 typedef FileSavePicker =
-    Future<String?> Function({
+    Future<SaveTarget?> Function({
       required String dialogTitle,
       required String fileName,
-      FileType type,
-      List<String>? allowedExtensions,
-      Uint8List? bytes,
+      required Uint8List bytes,
+      String? extension,
     });
 
-/// Unified export helper for text and binary documents.
-///
-/// Sanitizes filenames, skips redundant writes for Android SAF `content:` URIs
-/// (where the picker already wrote [bytes]), and persists desktop exports
-/// atomically with owner-private (`0600`) permissions.
+/// Desktop exports use an atomic write with owner-private POSIX permissions.
 class FileExportService {
-  const FileExportService({FileSavePicker? savePicker})
-    : _savePicker = savePicker ?? _defaultSavePicker;
+  const FileExportService({this.savePicker = pickSaveTarget});
 
-  final FileSavePicker _savePicker;
-
-  static Future<String?> _defaultSavePicker({
-    required String dialogTitle,
-    required String fileName,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Uint8List? bytes,
-  }) => FilePicker.platform.saveFile(
-    dialogTitle: dialogTitle,
-    fileName: fileName,
-    type: type,
-    allowedExtensions: allowedExtensions,
-    bytes: bytes,
-  );
+  final FileSavePicker savePicker;
 
   static String sanitizeFileName(String raw, {String fallback = 'export'}) {
     final cleaned = raw
@@ -64,19 +43,32 @@ class FileExportService {
     required String fileName,
     required List<int> bytes,
     String? extension,
+  }) async =>
+      await saveBytesToPath(
+        dialogTitle: dialogTitle,
+        fileName: fileName,
+        bytes: bytes,
+        extension: extension,
+      ) !=
+      null;
+
+  Future<String?> saveBytesToPath({
+    required String dialogTitle,
+    required String fileName,
+    required List<int> bytes,
+    String? extension,
   }) async {
     final payload = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
-    final path = await _savePicker(
+    final target = await savePicker(
       dialogTitle: dialogTitle,
       fileName: fileName,
-      type: extension == null ? FileType.any : FileType.custom,
-      allowedExtensions: extension == null ? null : [extension],
+      extension: extension,
       bytes: payload,
     );
-    if (path == null) return false;
-    if (!path.startsWith('content:')) {
-      await writePrivateAtomic(File(path), payload);
+    if (target == null) return null;
+    if (!target.written) {
+      await writePrivateAtomic(File(target.location), payload);
     }
-    return true;
+    return target.location;
   }
 }

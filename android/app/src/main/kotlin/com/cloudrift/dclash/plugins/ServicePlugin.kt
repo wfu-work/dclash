@@ -159,7 +159,7 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             if (!ServiceState.isRunRequested) {
                 val payload = failure?.let {
                     mapOf("revision" to commandRevision, "code" to it.code, "message" to it.message)
-                } ?: commandRevision
+                } ?: mapOf("revision" to commandRevision, "requested" to true)
                 channel.invokeMethod("stopped", payload)
             }
         }

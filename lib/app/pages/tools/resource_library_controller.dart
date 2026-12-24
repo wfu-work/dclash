@@ -1,7 +1,7 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:get/get.dart';
 
 import '../../../domains/resource_item.dart';
+import '../../../platform/file_dialogs.dart';
 import '../../../services/resource_library_service.dart';
 
 class ResourceLibraryController extends GetxController {
@@ -49,12 +49,6 @@ class ResourceLibraryController extends GetxController {
   Future<ResourceItem> refreshItem(ResourceItem item) =>
       service.refresh(item.id);
 
-  Future<String?> pickFile() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['yaml', 'yml', 'txt', 'json'],
-      withData: false,
-    );
-    return result?.files.single.path;
-  }
+  Future<String?> pickFile() =>
+      pickLocalFile(const ['yaml', 'yml', 'txt', 'json']);
 }

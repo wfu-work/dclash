@@ -47,7 +47,8 @@ internal interface ServiceStateHost {
 
     fun app(): AppGateway?
 
-    fun notifyStopped(failure: ListenerFailure? = null)
+    // A null reason is an explicit stop from a notification or tile.
+    fun notifyStopped(failure: ListenerFailure?)
 
     suspend fun quickSetup(initParams: String, setupParams: String): Result<String>
 

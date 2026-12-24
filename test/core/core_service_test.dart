@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show AppLifecycleState;
 import 'package:dclash_flutter/domains/clash_profile.dart';
 import 'package:dclash_flutter/domains/core_status.dart';
 import 'package:dclash_flutter/domains/traffic_statistics.dart';
@@ -141,6 +142,17 @@ class TestRuntime implements CoreRuntime {
       'setupConfig' => setupMessage,
       _ => {},
     };
+  }
+}
+
+class _VpnPromptRuntime extends TestRuntime {
+  final prompt = Completer<void>();
+  final deny = Completer<void>();
+  @override
+  Future<void> start(Map<String, dynamic> fields) async {
+    prompt.complete();
+    await deny.future;
+    throw const CoreException('vpn_permission', 'VPN permission denied');
   }
 }
 
@@ -1126,6 +1138,67 @@ void main() {
       await service.disposeRuntime();
     },
   );
+  test(
+    'resume during and after VPN denial waits for an explicit retry',
+    () async {
+      final first = _VpnPromptRuntime();
+      var starts = 0;
+      final service = CoreService(
+        TestProfiles(),
+        settings,
+        isAndroid: true,
+        runtimeFactory: () => starts++ == 0 ? first : TestRuntime(),
+        supportDirectory: () async => directory,
+      );
+      addTearDown(service.disposeRuntime);
+      final denied = expectLater(
+        service.start(),
+        throwsA(isA<CoreException>()),
+      );
+      await first.prompt.future;
+      service.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      first.deny.complete();
+      await denied;
+      expect(service.errorCategory.value, CoreErrorCategory.permission);
+      service.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(service.status.value, CoreStatus.failed);
+      expect(starts, 1);
+      await service.start();
+      expect(service.running, isTrue);
+      expect(starts, 2);
+    },
+  );
+  test(
+    'an Android notification stop stays stopped without crash recovery',
+    () async {
+      final runtime = TestRuntime();
+      var starts = 0;
+      final service = CoreService(
+        TestProfiles(),
+        settings,
+        isAndroid: true,
+        runtimeFactory: () {
+          starts++;
+          return runtime;
+        },
+        supportDirectory: () async => directory,
+        recoveryBaseDelay: const Duration(milliseconds: 1),
+      );
+      addTearDown(service.disposeRuntime);
+      await service.start();
+      runtime.controller.add({'type': 'stopped'});
+      await service.status.stream
+          .firstWhere((value) => value == CoreStatus.stopped)
+          .timeout(const Duration(seconds: 2));
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      expect(service.status.value, CoreStatus.stopped);
+      expect(service.error.value, isNull);
+      expect(service.recoveryAttempt.value, 0);
+      expect(starts, 1);
+    },
+  );
+
   test(
     'non-recoverable permission crash stops without automatic retries',
     () async {

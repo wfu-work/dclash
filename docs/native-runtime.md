@@ -6,15 +6,19 @@ recorded in `core/UPSTREAM.md` and `third_party/`.
 
 ## Build prerequisites
 
-- Flutter 3.44 / Dart 3.12 and resolved application dependencies.
+- Flutter 3.47.7 as pinned in CI and resolved application dependencies.
 - Go 1.27 for the retained bridge and its Android gomobile binding.
 - Rust 1.99.0. The Rust hook stages its crate under `.dart_tool/` and requests
   only the current target; it does not rewrite the checked-in toolchain file.
 - Xcode and CocoaPods for macOS. The Xcode project targets macOS 12 or later;
   login items use ServiceManagement on macOS 13 or later.
 - Android SDK 37 and the NDK selected in `android/gradle/libs.versions.toml`.
-  Android currently keeps the Kotlin plugin compatibility flags required by
-  retained plugins; AGP reports deprecation warnings for these flags.
+  CI uses JDK 21, Gradle 9.6.1 and Android Gradle Plugin 9.5.3. The project uses
+  [built-in Kotlin](https://docs.flutter.dev/release/breaking-changes/migrate-to-built-in-kotlin/for-app-developers)
+  with Kotlin 2.3.20 on the build classpath. Keep `android.newDsl=false` while
+  Flutter 3.47.7 casts the application extension to `AbstractAppExtension`.
+  Recheck this flag when updating Flutter. AGP still warns about the legacy
+  DSL and variant APIs.
 
 The Rust native hook supports Android ARM/ARM64/x64, macOS ARM64/x64, Windows
 ARM64/x64, and Linux ARM64/x64. iOS is unsupported. Cargo uses the machine's
@@ -99,8 +103,7 @@ Run the test wrapper and Flutter builds serially in each checkout.
 The Android native modules can be checked separately from the Flutter bundle:
 
 ```sh
-cd android
-./gradlew :common:compileDebugKotlin :service:compileDebugKotlin :core:compileDebugKotlin -Ptarget-platform=android-arm64 --console=plain
+gradle -p android :common:compileDebugKotlin :service:compileDebugKotlin :core:compileDebugKotlin -Ptarget-platform=android-arm64 --console=plain
 ```
 
 This command builds the gomobile core binding. It does not by itself prove
@@ -110,8 +113,7 @@ The Android application Kotlin/Java and resource check, without a Flutter
 bundle/native-assets build, is:
 
 ```sh
-cd android
-./gradlew :app:compileDebugKotlin :app:compileDebugJavaWithJavac :app:processDebugResources -x :app:compileFlutterBuildDebug -Ptarget-platform=android-arm64 --console=plain
+gradle -p android :app:compileDebugKotlin :app:compileDebugJavaWithJavac :app:processDebugResources -x :app:compileFlutterBuildDebug -Ptarget-platform=android-arm64 --console=plain
 ```
 
 ### Android listener startup
@@ -122,7 +124,12 @@ publish a start timestamp. An error or invalid response triggers cleanup. The
 `start` and `stop` replies include the command revision plus `started` or
 `stopped` after the transition settles. Start failures return a code and
 message to the waiting caller. A superseded permission prompt cannot restart
-the service. Tile failures and unexpected service exits use `stopped` events.
+the service. A notification or tile stop sends a revision-tagged `stopped`
+event with `requested: true`. Dart clears the desired running state without
+scheduling recovery. VPN revocation reports `vpn_permission` and requires
+manual approval on the next start. Only an unexpected disconnect reports
+`process_exit` and enters bounded recovery. Network observers ignore queued
+DNS updates once the corresponding service has stopped.
 Dart rejects mismatched replies, ignores stale events and polls `getRunTime`
 only for older hosts that return a boolean receipt.
 
@@ -173,22 +180,60 @@ routes, privileged helper installation, login items, system proxy restoration,
 or interaction with another installed proxy application. These require
 separate acceptance checks on the target platforms.
 
-## Verification captured in this workspace
+## Regression checks
 
-| Check | Observed result |
-| --- | --- |
-| `dart tool/test.dart --no-pub test/core` | 21 tests passed, including lifecycle, invalid-profile retention, maintenance locking, startup mode changes and proxy cleanup retries. |
-| `dart tool/test.dart --no-pub plugins/proxy/test` | 26 tests passed. Host proxy settings were not changed. |
-| Go bridge IPC/configuration test subset with `CGO_ENABLED=0` | Passed. Disabling CGO is required to include the desktop IPC test file. |
-| Temporary-home sidecar smoke | Passed, including invalid configuration retention and owned-process exit. No listeners or Internet sockets were opened. |
-| Android native modules and application Kotlin/Java/resources | Passed for Android ARM64. |
-| Complete Android ARM64 debug APK | Passed after the latest application fixes. `build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk` contains only `arm64-v8a`, including Go (`libclash.so`), Rust (`librust_api.so`), Flutter and the Dart kernel. APK v2 signature verification passed. Metadata is `com.cloudrift.dclash`, label `云渡 Cloudrift`, minSdk 24, targetSdk 36. No APK was installed or run. |
-| macOS debug build with `DC_PREVIEW=true` | Passed. `build/macos/Build/Products/Debug/dclash.app` contains `Contents/MacOS/DClashCore` and `rust_api.framework`; `codesign --verify --deep --strict` passed. An isolated preview UI launch was also performed, using fixtures with native mutations blocked. |
+Run the deterministic tests and the local load benchmark separately when
+comparing timings. The main suite also includes the load assertions.
 
-The final complete Android build log is
-`build/verification/android-arm64-debug-apk-final.log` (the first native build
-is in `build/verification/android-arm64-debug-apk.log`). The final macOS rebuild log is
-`build/verification/macos-preview-final.log` (the earlier native build is in
-`build/verification/macos-preview.log`). The preview artifact validates
-compilation, bundling and the isolated UI; actual VPN/proxy/helper behavior and
-Linux/Windows builds remain outside these checks.
+```sh
+flutter analyze --no-pub
+dart tool/test.dart --no-pub --concurrency=2
+dart tool/test.dart --no-pub -r expanded test/performance/runtime_load_test.dart
+(cd core && CGO_ENABLED=0 go test -count=1 ./...)
+```
+
+The benchmark uses synthetic data, a warm-up and the median of nine runs.
+It measures settings and empty profile index reads, 10,000 nodes shared by
+four groups, sorting, 5,000 connections with unchanged and 10% changed rows,
+and bursts of 100,000 logs. It checks ordering, totals, retention and
+notification counts. RSS is sampled for the test process. Timings and RSS
+are diagnostics and have no CI pass threshold.
+
+A local macOS debug test run before and after the sort and timestamp changes
+gave these medians in milliseconds. These numbers cover in-memory work and
+local fixture reads. They exclude rendering, device startup and network I/O.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| Settings and empty profile index | 1.39 | 1.39 |
+| Parse four groups with the same 10,000 nodes | 3.38 | 4.58 |
+| Sort 10,000 nodes by name | 6.39 | 3.75 |
+| Sort 10,000 nodes by delay | 7.99 | 3.62 |
+| Refresh 5,000 unchanged connections | 7.73 | 3.19 |
+| Refresh 5,000 connections with 10% turnover | 8.35 | 3.98 |
+| Buffer 100,000 logs | 4.71 | 5.64 |
+
+The unmodified group parsing and log paths showed run-to-run variation
+(3.71 ms and 4.83 ms in a separate rerun). Each log burst kept only the
+latest 1,000 entries and caused one publication. Sampled process RSS
+reached 198 MiB before and 197 MiB after in the two runs above.
+
+Use a disposable Android emulator with an isolated test profile, system
+proxy disabled and a dedicated loopback port for the following checks.
+
+- Start the listener, press Stop in the notification and verify the port
+  stays closed past the retry window. Returning to the app must show a
+  disconnected state.
+- Deny VPN permission. The dialog must stay dismissed until an explicit
+  retry. Revoke permission in Android settings and check the same behavior.
+- Switch the emulator network and check the current service and listener.
+  After a background process exit, reopen with auto-start enabled and
+  verify the new listener.
+- Export a synthetic backup through the system document picker. Validate
+  the resulting ZIP and check that cancellation does not report success.
+
+The quality workflow builds debug applications for Android ARM64, macOS,
+Linux and Windows. Android verifies the APK signature and native libraries.
+The macOS wrapper verifies the bundle signature and CI tests cold script
+evaluation with the bundled QuickJS library. Linux checks that the
+bundle contains the core, helper, manifest and Rust library.

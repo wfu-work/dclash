@@ -7,6 +7,9 @@ on:
 permissions:
   contents: read
 
+env:
+  FLUTTER_SDK_VERSION: 3.47.7
+
 jobs:
   dart:
     runs-on: ubuntu-latest
@@ -17,7 +20,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.47.2
+          flutter-version: ${{ env.FLUTTER_SDK_VERSION }}
           cache: true
       - name: Install dependencies
         run: flutter pub get
@@ -46,19 +49,32 @@ jobs:
           cache-dependency-path: core/go.sum
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.47.2
+          flutter-version: ${{ env.FLUTTER_SDK_VERSION }}
           cache: true
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.1'
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0
+          targets: aarch64-linux-android
       - name: Prepare Android and Flutter dependencies
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37' 'ndk;28.2.13676358'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37' 'build-tools;37.0.0' 'ndk;28.2.13676358'
           flutter precache --android
           flutter pub get
           printf 'flutter.sdk=%s\nsdk.dir=%s\n' "$FLUTTER_ROOT" "$ANDROID_HOME" > android/local.properties
       - name: Compile the ARM64 bridge and test service startup
         run: gradle -p android :app:testDebugUnitTest -Ptarget-platform=android-arm64 -x :app:compileFlutterBuildDebug --console=plain
+      - name: Build and verify the ARM64 debug APK
+        run: |
+          dart tool/build.dart apk --debug --no-pub --target-platform=android-arm64 --split-per-abi
+          apk=(build/app/outputs/flutter-apk/*-android-arm64-v8a-debug.apk)
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "${apk[0]}"
+          unzip -Z1 "${apk[0]}" > "$RUNNER_TEMP/apk-entries"
+          for lib in libclash librust_api libflutter; do
+            grep -Fx "lib/arm64-v8a/$lib.so" "$RUNNER_TEMP/apk-entries"
+          done
 
   windows:
     runs-on: windows-latest
@@ -69,7 +85,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.47.2
+          flutter-version: ${{ env.FLUTTER_SDK_VERSION }}
           cache: true
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -110,6 +126,28 @@ jobs:
         run: cargo test --manifest-path plugins/rust_api/rust/Cargo.toml
       - name: Run Linux helper unit tests
         run: cargo test --manifest-path services/helper/Cargo.toml
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_SDK_VERSION }}
+          cache: true
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev \
+            libayatana-appindicator3-dev libkeybinder-3.0-dev libnotify-dev libx11-dev
+      - name: Build Linux debug application and verify native payload
+        run: |
+          flutter pub get
+          dart tool/build.dart linux --debug --no-pub
+          libs=build/linux/x64/debug/bundle/lib
+          test -x "$libs/DClashCore"
+          test -x "$libs/DClashHelperService"
+          test -s "$libs/manifest.json"
+          test -s "$libs/librust_api.so"
 
   macos-helper:
     runs-on: macos-latest
@@ -124,6 +162,25 @@ jobs:
         run: cargo test --manifest-path plugins/rust_api/rust/Cargo.toml
       - name: Run macOS helper unit tests
         run: cargo test --manifest-path services/helper/Cargo.toml
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_SDK_VERSION }}
+          cache: true
+      - name: Build and verify the macOS debug bundle
+        run: |
+          flutter pub get
+          dart tool/build_macos.dart --debug --no-pub
+          test -x build/macos/Build/Products/Debug/dclash.app/Contents/MacOS/DClashCore
+      - name: Check cold script evaluation against the bundled QuickJS library
+        run: |
+          framework="$PWD/build/macos/Build/Products/Debug/dclash.app/Contents/Frameworks/rust_api.framework"
+          ln -s "$framework/Versions/A/rust_api" "$RUNNER_TEMP/librust_api.dylib"
+          FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR="$RUNNER_TEMP/" \
+            dart tool/test.dart --no-pub --dart-define=DC_NATIVE_SCRIPT_SMOKE=true test/native/script_runtime_test.dart
 
   go:
     runs-on: ubuntu-latest

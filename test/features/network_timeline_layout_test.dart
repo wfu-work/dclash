@@ -9,14 +9,15 @@ import 'package:dclash_flutter/configs/localization/app_translations.dart';
 import 'package:dclash_flutter/configs/theme/app_theme.dart';
 import 'package:dclash_flutter/domains/core_status.dart';
 import 'package:dclash_flutter/domains/network_timeline.dart';
+import 'package:dclash_flutter/platform/file_dialogs.dart';
 import 'package:dclash_flutter/services/core_service.dart';
+import 'package:dclash_flutter/services/file_export_service.dart';
 import 'package:dclash_flutter/services/diagnostic_report_service.dart';
 import 'package:dclash_flutter/services/health_history_service.dart';
 import 'package:dclash_flutter/services/network_timeline_service.dart';
 import 'package:dclash_flutter/services/profile_service.dart';
 import 'package:dclash_flutter/services/settings_service.dart';
 import 'package:dclash_flutter/services/traffic_statistics_service.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,28 +25,25 @@ import 'package:get/get.dart';
 
 import '../support/diagnostic_core.dart';
 
-class _FilePicker extends FilePicker {
+class _FilePicker {
   String? result;
   String? fileName;
-  List<String>? extensions;
+  String? extension;
   Uint8List? bytes;
   bool fail = false;
 
-  @override
-  Future<String?> saveFile({
-    String? dialogTitle,
-    String? fileName,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Uint8List? bytes,
-    bool lockParentWindow = false,
+  Future<SaveTarget?> saveFile({
+    required String dialogTitle,
+    required String fileName,
+    required Uint8List bytes,
+    String? extension,
   }) async {
+    this.extension = extension;
     this.fileName = fileName;
-    extensions = allowedExtensions;
     this.bytes = bytes;
     if (fail) throw StateError('archive unavailable');
-    return result;
+    final location = result;
+    return location == null ? null : (location: location, written: true);
   }
 }
 
@@ -191,8 +189,6 @@ void main() {
   ) async {
     events();
     final picker = _FilePicker()..result = 'content://documents/report';
-    FilePicker.platform = picker;
-    addTearDown(() => FilePicker.platform = FilePickerIO());
     String? clipboard;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
@@ -209,7 +205,14 @@ void main() {
         null,
       ),
     );
-    await tester.pumpWidget(app(DiagnosticReportView(report: report)));
+    await tester.pumpWidget(
+      app(
+        DiagnosticReportView(
+          report: report,
+          fileExport: FileExportService(savePicker: picker.saveFile),
+        ),
+      ),
+    );
     await tap(tester, find.byTooltip('Copy diagnostic results'));
     expect(clipboard, contains('Diagnostic report package'));
     expect(clipboard, isNot(contains('secret')));
@@ -217,7 +220,7 @@ void main() {
     expect(clipboard, isNot(contains('q=private')));
 
     await tap(tester, find.byTooltip('Export report package'));
-    expect(picker.extensions, ['zip']);
+    expect(picker.extension, 'zip');
     expect(picker.fileName, startsWith('dclash-diagnostic-report-'));
     final archive = ZipDecoder().decodeBytes(picker.bytes!);
     final output = archive.files

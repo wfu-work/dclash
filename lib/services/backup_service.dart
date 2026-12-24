@@ -2,12 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
-import '../storage/atomic_file.dart';
+import '../platform/file_dialogs.dart';
 import '../utils/bounded_http.dart';
+import 'file_export_service.dart';
 import 'profile_service.dart';
 import 'settings_service.dart';
 
@@ -201,37 +201,17 @@ class BackupService {
     }
   }
 
-  Future<String?> exportFile() async {
-    final bytes = await exportArchive();
-    final path = await FilePicker.platform.saveFile(
-      dialogTitle: 'Export dclash backup',
-      fileName: 'dclash-backup.zip',
-      type: FileType.custom,
-      allowedExtensions: ['zip'],
-      bytes: bytes,
-    );
-    if (path == null) return null;
-    if (!path.startsWith('content:')) {
-      await writePrivateAtomic(File(path), bytes);
-    }
-    return path;
-  }
+  Future<String?> exportFile() async =>
+      const FileExportService().saveBytesToPath(
+        dialogTitle: 'Export dclash backup',
+        fileName: 'dclash-backup.zip',
+        extension: 'zip',
+        bytes: await exportArchive(),
+      );
 
   Future<bool> importFile() async {
-    final selection = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['zip'],
-      withData: false,
-    );
-    if (selection == null) return false;
-    final chosen = selection.files.single;
-    if (chosen.size > maxArchiveBytes) {
-      throw const FormatException('Backup exceeds the 32 MiB limit.');
-    }
-    final path = chosen.path;
-    if (path == null) {
-      throw const FileSystemException('The selected backup cannot be read.');
-    }
+    final path = await pickLocalFile(const ['zip']);
+    if (path == null) return false;
     final file = File(path);
     if (await file.length() > maxArchiveBytes) {
       throw const FormatException('Backup exceeds the 32 MiB limit.');

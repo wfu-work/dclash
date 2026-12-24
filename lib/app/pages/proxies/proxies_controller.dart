@@ -177,7 +177,7 @@ class ProxiesController extends GetxController {
     if (search.isEmpty && !view.hideUnavailable && view.sort == 'default') {
       return source;
     }
-    final nodes = source.where((node) {
+    final filtered = source.where((node) {
       if (search.isNotEmpty &&
           !'${node.name} ${node.type}'.toLowerCase().contains(search)) {
         return false;
@@ -185,27 +185,29 @@ class ProxiesController extends GetxController {
       if (!view.hideUnavailable) return true;
       final latency = delay(node);
       return latency == null ? node.alive : latency >= 0;
-    }).toList();
+    });
+    // Read each reactive delay or normalized name once, outside the sort
+    // comparator. No derived key survives the current filter operation.
     switch (view.sort) {
       case 'name':
-        nodes.sort(
-          (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-        );
+        final keyed = [for (final n in filtered) (n.name.toLowerCase(), n)];
+        keyed.sort((a, b) => a.$1.compareTo(b.$1));
+        return [for (final entry in keyed) entry.$2];
       case 'delay':
-        int latency(ProxyNode node) {
-          final value = delay(node);
-          return value == null
-              ? 1 << 30
-              : value < 0
-              ? 1 << 31
-              : value;
-        }
-        nodes.sort((a, b) {
-          final order = latency(a).compareTo(latency(b));
-          return order == 0 ? a.name.compareTo(b.name) : order;
+        int latency(ProxyNode node) => switch (delay(node)) {
+          null => 1 << 30,
+          < 0 => 1 << 31,
+          final value => value,
+        };
+        final keyed = [for (final n in filtered) (latency(n), n)];
+        keyed.sort((a, b) {
+          final order = a.$1.compareTo(b.$1);
+          return order == 0 ? a.$2.name.compareTo(b.$2.name) : order;
         });
+        return [for (final entry in keyed) entry.$2];
+      default:
+        return filtered.toList();
     }
-    return nodes;
   }
 
   Future<void> setSort(String value) => settings.set('proxySort', value);

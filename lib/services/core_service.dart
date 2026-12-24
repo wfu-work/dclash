@@ -24,11 +24,13 @@ import 'core/core_config_applier.dart';
 import 'core/core_config_reconciler.dart';
 import 'core/core_diagnostics.dart';
 import 'core/core_event_batcher.dart';
+import 'core/core_event_dispatcher.dart';
 import 'core/core_metrics_parser.dart';
 import 'core/core_port_checker.dart';
 import 'core/core_proxy_catalog.dart';
 import 'core/core_proxy_selection_store.dart';
 import 'core/core_recovery_controller.dart';
+import 'core/core_route_watcher.dart';
 import 'core/core_runtime_poller.dart';
 import 'core/runtime_settings.dart';
 import 'core_ports.dart';
@@ -104,6 +106,23 @@ class CoreService extends GetxService
   late final CoreLifecycle _lifecycle;
   late final CoreRecoveryController _recovery;
   late final CoreEventBatcher _eventBatcher;
+  late final _routes = CoreRouteWatcher(
+    invoke: invoke,
+    available: () => running && !preview,
+  );
+  late final _events = CoreEventDispatcher(
+    batcher: _eventBatcher,
+    trafficUpdate: trafficUpdate,
+    onRoute: _routes.accept,
+    onError: _recordError,
+    onLoaded: () {
+      if (running) unawaited(refreshRuntime().catchError(_recordError));
+    },
+    onStop: () => unawaited(stop().catchError(_recordError)),
+    onCrash: (error) => unawaited(
+      _recovery.handleFailure(_lifecycle, error, duringStart: false),
+    ),
+  );
   late final _selectionStore = CoreProxySelectionStore(
     settings,
     onError: _recordError,
@@ -161,8 +180,7 @@ class CoreService extends GetxService
   @override
   RxList<Map<String, dynamic>> get providers => _catalog.providers;
   @override
-  final routeState = <String, dynamic>{}.obs;
-  final _routeWatchers = <Object>{};
+  RxMap<String, dynamic> get routeState => _routes.state;
   @override
   RxInt get upload => _poller.upload;
   @override
@@ -482,7 +500,7 @@ class CoreService extends GetxService
       final epoch = ++_epoch;
       _eventSubscription = runtime.events.listen(
         (event) {
-          if (epoch == _epoch) _handleEvent(event);
+          if (epoch == _epoch) _events.dispatch(event, epoch);
         },
         onError: (Object e) {
           if (epoch == _epoch) _recordError(e);
@@ -542,14 +560,7 @@ class CoreService extends GetxService
       startedAt.value = DateTime.now();
       _recovery.markHealthyStart();
       status.value = CoreStatus.running;
-      if (_routeWatchers.isNotEmpty) {
-        try {
-          final route = await runtime.invoke('watchRoute', true);
-          if (epoch == _epoch && running) _updateRouteState(coreMap(route));
-        } on Object {
-          // Diagnostic route watching must not fail core startup.
-        }
-      }
+      await _routes.restore();
       await refreshRuntime();
       _poller.schedule(epoch);
     } catch (e) {
@@ -682,7 +693,7 @@ class CoreService extends GetxService
     }
     await _eventSubscription?.cancel();
     _eventSubscription = null;
-    routeState.clear();
+    _routes.reset();
     startedAt.value = null;
     upload.value = download.value = memory.value = 0;
     connections.clear();
@@ -715,27 +726,9 @@ class CoreService extends GetxService
     await start();
   }
 
-  /// A desktop process can exit before its IPC handshake completes (for
-  /// example while the host is entering or leaving sleep). Treat that as a
-  /// recoverable start failure after returning the lifecycle intent to the
-  /// stopped state.
   Future<void> _handleStartFailure(Object error) async {
-    if (preview ||
-        _maintenance ||
-        !_lifecycle.desired ||
-        recovering.value ||
-        CoreRecoveryController.isNonRecoverable(error)) {
-      return;
-    }
-    try {
-      await _lifecycle.request(false);
-    } catch (cleanup) {
-      _recordError(cleanup);
-      return;
-    }
-    if (_lifecycle.desired) return;
-    status.value = CoreStatus.failed;
-    _recovery.schedule();
+    if (preview || _maintenance) return;
+    await _recovery.handleFailure(_lifecycle, error, duringStart: true);
   }
 
   @override
@@ -746,7 +739,12 @@ class CoreService extends GetxService
   }
 
   Future<void> _reconcileAfterResume() async {
+    // Android resumes when its permission dialog closes, including on denial.
+    // Replacing an in-flight start here would discard its result and reopen it.
     if (preview ||
+        status.value == CoreStatus.starting ||
+        status.value == CoreStatus.stopping ||
+        CoreRecoveryController.requiresUserAction(errorCategory.value) ||
         _maintenance ||
         !_lifecycle.desired ||
         running ||
@@ -768,89 +766,6 @@ class CoreService extends GetxService
     final epoch = _epoch;
     if (await _catalog.load() && epoch == _epoch) {
       await _poller.poll(epoch, forceDetails: true);
-    }
-  }
-
-  void _handleEvent(Map<String, dynamic> event) {
-    final type = event['type'];
-    final rawData = event['data'];
-    final data = rawData is Map<String, dynamic> ? rawData : coreMap(rawData);
-    switch (type) {
-      case 'log':
-        _eventBatcher.enqueueLog(
-          CoreLog(
-            level: '${data['LogLevel'] ?? data['level'] ?? 'info'}',
-            message:
-                '${data['Payload'] ?? data['payload'] ?? data['message'] ?? event['data']}',
-            time: DateTime.now(),
-          ),
-        );
-      case 'request':
-        _eventBatcher.enqueueRequest(data);
-        trafficUpdate.value = CoreTrafficUpdate(
-          session: _epoch,
-          connections: [parseConnection(data)],
-        );
-      case 'dns':
-        _eventBatcher.enqueueDns(data);
-      case 'delay':
-        final name = data['name'];
-        if (name is String) {
-          _eventBatcher.enqueueDelay(name, coreInteger(data['value']));
-        }
-      case 'loaded':
-        if (running) unawaited(refreshRuntime().catchError(_recordError));
-      case 'routeChanged':
-        _updateRouteState(data);
-      case 'requestTraffic':
-        final updates = event['data'];
-        if (updates is List) {
-          final rawUpdates = updates.whereType<Map>();
-          trafficUpdate.value = CoreTrafficUpdate(
-            session: _epoch,
-            counters: [
-              for (final raw in rawUpdates)
-                ConnectionTrafficCounter(
-                  '${raw['id'] ?? ''}',
-                  coreInteger(raw['upload']),
-                  coreInteger(raw['download']),
-                ),
-            ],
-          );
-          _eventBatcher.enqueueRequestTraffic(rawUpdates);
-        }
-      case 'geoUpdate':
-        if (data['error'] is String && (data['error'] as String).isNotEmpty) {
-          _recordError(data['error']);
-        }
-      case 'crash':
-        final crashCode =
-            event['code'] is String && (event['code'] as String).isNotEmpty
-            ? event['code'] as String
-            : 'process_exit';
-        final failure = CoreException(
-          crashCode,
-          '${event['data'] ?? 'Core stopped unexpectedly'}',
-        );
-        _recordError(failure);
-        status.value = CoreStatus.failed;
-        final shouldRecover =
-            _lifecycle.desired &&
-            !CoreRecoveryController.isNonRecoverable(failure);
-        final cleanup = _lifecycle.request(false);
-        final crashRevision = _lifecycle.revision;
-        unawaited(
-          cleanup
-              .then<void>((_) {
-                if (crashRevision == _lifecycle.revision) {
-                  status.value = CoreStatus.failed;
-                  if (shouldRecover) _recovery.schedule();
-                }
-              })
-              .catchError((error) {
-                _recordError(error);
-              }),
-        );
     }
   }
 
@@ -893,34 +808,9 @@ class CoreService extends GetxService
   @override
   Future<void> updateGeo(String name) => _catalog.updateGeo(name);
 
-  /// Watches only while a diagnostic page needs route validity information.
-  /// Owners share the native watch so closing one page cannot stop another.
   @override
-  Future<void> setRouteWatching(Object owner, {required bool enabled}) async {
-    if (enabled) {
-      _routeWatchers.add(owner);
-    } else {
-      _routeWatchers.remove(owner);
-    }
-    if (!running || preview) return;
-    final epoch = _epoch;
-    final response = await invoke('watchRoute', _routeWatchers.isNotEmpty);
-    if (epoch == _epoch && running) _updateRouteState(coreMap(response));
-  }
-
-  void _updateRouteState(Map<String, dynamic> data) {
-    final epoch = data['core-epoch'], picks = data['picks-version'];
-    if (epoch is! int || picks is! int) return;
-    final previousEpoch = routeState['core-epoch'] as int?;
-    final previousPicks = routeState['picks-version'] as int?;
-    if (previousEpoch != null &&
-        (epoch < previousEpoch ||
-            (epoch == previousEpoch && picks < (previousPicks ?? 0)))) {
-      return;
-    }
-    if (epoch == previousEpoch && picks == previousPicks) return;
-    routeState.assignAll(data);
-  }
+  Future<void> setRouteWatching(Object owner, {required bool enabled}) =>
+      _routes.set(owner, enabled: enabled);
 
   @override
   Future<void> manageHelper({required bool uninstall}) async {
@@ -981,6 +871,7 @@ class CoreService extends GetxService
 
     await _lifecycle.close();
     _eventBatcher.dispose();
+    _routes.dispose();
   }
 
   @override

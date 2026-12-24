@@ -1,12 +1,73 @@
 import 'dart:async';
 
 import 'package:dclash_flutter/services/core/core_config_reconciler.dart';
+import 'package:dclash_flutter/services/core/core_metrics_parser.dart';
+import 'package:dclash_flutter/services/core/core_route_watcher.dart';
 import 'package:dclash_flutter/services/core/core_runtime_poller.dart';
 import 'package:dclash_flutter/services/core/runtime_settings.dart';
 import 'package:dclash_flutter/services/settings_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'a late watch reply cannot replace the next session, owners survive restart',
+    () async {
+      final stale = Completer<Map<String, int>>();
+      final calls = <bool>[];
+      final watch = CoreRouteWatcher(
+        available: () => true,
+        invoke: (method, [argument]) async {
+          expect(method, 'watchRoute');
+          calls.add(argument as bool);
+          if (calls.length == 1) return stale.future;
+          return {'core-epoch': 1, 'picks-version': 2};
+        },
+      );
+      addTearDown(watch.dispose);
+      final first = Object(), second = Object();
+      final pending = watch.set(first, enabled: true);
+      watch.reset();
+      await watch.restore();
+      stale.complete({'core-epoch': 5, 'picks-version': 12});
+      await pending;
+      expect(watch.state['core-epoch'], 1);
+      await watch.set(second, enabled: true);
+      await watch.set(first, enabled: false);
+      expect(calls, [true, true, true]);
+      await watch.set(second, enabled: false);
+      expect(calls.last, false);
+    },
+  );
+
+  test(
+    'only adjacent snapshots share timestamps, never counters or metadata',
+    () {
+      final parser = ConnectionSnapshotParser();
+      final row = <String, dynamic>{
+        'start': '2026-01-01T09:09:09Z',
+        'upload': 3,
+      };
+      final snapshot = {
+        'connections': [row],
+      };
+      final first = parser.parse(snapshot).single;
+      row['upload'] = 10;
+      row['metadata'] = {'host': 'changed.invalid'};
+      final next = parser.parse(snapshot).single;
+      expect(next.startedAt, same(first.startedAt));
+      expect(next.upload, 10);
+      expect(next.host, 'changed.invalid');
+      parser.parse({});
+      final fresh = parser.parse(snapshot).single;
+      expect(fresh.startedAt, isNot(same(first.startedAt)));
+      parser.clear();
+      expect(
+        parser.parse(snapshot).single.startedAt,
+        isNot(same(fresh.startedAt)),
+      );
+    },
+  );
+
   test(
     'unchanged connection details and idle totals skip redundant refreshes',
     () async {

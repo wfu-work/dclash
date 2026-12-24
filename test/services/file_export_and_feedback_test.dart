@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:dclash_flutter/services/app_feedback.dart';
 import 'package:dclash_flutter/services/file_export_service.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -46,7 +45,7 @@ void main() {
 
   group('FileExportService', () {
     test(
-      'sanitizes filenames and handles cancel, desktop writes, and Android content URIs',
+      'sanitizes filenames and handles cancel, desktop writes, and Android document paths',
       () async {
         expect(FileExportService.sanitizeFileName('a/b:c*d?\x00'), 'a_b_c_d__');
         expect(FileExportService.sanitizeFileName('   '), 'export');
@@ -61,9 +60,8 @@ void main() {
               ({
                 required dialogTitle,
                 required fileName,
-                type = FileType.any,
-                allowedExtensions,
-                bytes,
+                extension,
+                required bytes,
               }) async => null,
         );
         expect(
@@ -81,10 +79,9 @@ void main() {
               ({
                 required dialogTitle,
                 required fileName,
-                type = FileType.any,
-                allowedExtensions,
-                bytes,
-              }) async => target.path,
+                extension,
+                required bytes,
+              }) async => (location: target.path, written: false),
         );
         expect(
           await desktop.saveText(
@@ -96,16 +93,18 @@ void main() {
         );
         expect(await target.readAsString(), 'line1\nline2');
 
+        if (!Platform.isWindows) {
+          expect((await target.stat()).mode & 0x1ff, 0x180);
+        }
+
         final android = FileExportService(
           savePicker:
               ({
                 required dialogTitle,
                 required fileName,
-                type = FileType.any,
-                allowedExtensions,
-                bytes,
-              }) async =>
-                  'content://com.android.providers.downloads/document/1',
+                extension,
+                required bytes,
+              }) async => (location: '/document/1', written: true),
         );
         expect(
           await android.saveText(

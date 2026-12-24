@@ -108,7 +108,12 @@ class _HistoryRow extends StatelessWidget {
 }
 
 class NetworkHealthReportView extends StatelessWidget {
-  const NetworkHealthReportView({super.key, required this.entry});
+  const NetworkHealthReportView({
+    super.key,
+    required this.entry,
+    this.fileExport = const FileExportService(),
+  });
+  final FileExportService fileExport;
 
   final HealthReportEntry entry;
 
@@ -129,7 +134,7 @@ class NetworkHealthReportView extends StatelessWidget {
         RegExp(r'[-:.]'),
         '',
       );
-      final exported = await const FileExportService().saveText(
+      final exported = await fileExport.saveText(
         dialogTitle: 'healthExport'.tr,
         fileName: 'dclash-network-health-$stamp.txt',
         content: _report(),

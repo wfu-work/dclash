@@ -29,12 +29,14 @@ class CoreRuntimePoller {
       totalDownload = 0.obs,
       memory = 0.obs;
 
+  final _parser = ConnectionSnapshotParser();
   Timer? _pollTimer;
   int? _pollingEpoch;
   int? scheduledInterval;
   DateTime? _lastDetailPollAt;
 
   void cancel() {
+    _parser.clear();
     _pollTimer?.cancel();
     _pollTimer = null;
     _lastDetailPollAt = null;
@@ -84,7 +86,7 @@ class CoreRuntimePoller {
         snapshot = coreMap(results[2]);
         final stats = coreMap(results[3]);
         memory.value = memoryBytes(stats);
-        parsedConnections = parseConnections(snapshot);
+        parsedConnections = _parser.parse(snapshot);
         _lastDetailPollAt = DateTime.now();
         final visible = parsedConnections.length > 5000
             ? parsedConnections.take(5000).toList()
@@ -125,7 +127,8 @@ class CoreRuntimePoller {
     final connections =
         parsedConnections ??
         (!totalsOnly
-            ? parseConnections(snapshot)
+            // Final, post-cancel samples never populate the next session's cache.
+            ? ConnectionSnapshotParser().parse(snapshot)
             : previous?.session == session
             ? previous!.connections
             : const <ClashConnection>[]);

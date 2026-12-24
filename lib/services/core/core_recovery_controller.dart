@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:get/get.dart';
 
 import '../../platform/core_error.dart';
+import '../../platform/core_lifecycle.dart';
 
 /// Bounded exponential-backoff recovery controller for unexpected core exits.
 class CoreRecoveryController {
@@ -36,8 +37,11 @@ class CoreRecoveryController {
   Timer? _stableTimer;
   int _generation = 0;
 
-  static bool isNonRecoverable(Object error) {
-    switch (classifyCoreError(error)) {
+  static bool isNonRecoverable(Object error) =>
+      requiresUserAction(classifyCoreError(error));
+
+  static bool requiresUserAction(CoreErrorCategory? category) {
+    switch (category) {
       case CoreErrorCategory.portConflict:
       case CoreErrorCategory.configuration:
       case CoreErrorCategory.permission:
@@ -47,12 +51,41 @@ class CoreRecoveryController {
       case CoreErrorCategory.maintenance:
       case CoreErrorCategory.unsupported:
         return true;
+      case null:
       case CoreErrorCategory.process:
       case CoreErrorCategory.timeout:
       case CoreErrorCategory.connection:
       case CoreErrorCategory.unknown:
         return false;
     }
+  }
+
+  /// Both early startup failures and runtime crashes must finish cleanup
+  /// before retrying. A user intent issued during cleanup owns the result.
+  Future<void> handleFailure(
+    CoreLifecycle lifecycle,
+    Object error, {
+    required bool duringStart,
+  }) async {
+    final retry = lifecycle.desired && !isNonRecoverable(error);
+    if (duringStart) {
+      // Startup already reported the failure and tore down its resources.
+      if (!retry || recovering.value) return;
+    } else {
+      onError(error);
+      markFailed();
+    }
+    final cleanup = lifecycle.request(false);
+    final revision = lifecycle.revision;
+    try {
+      await cleanup;
+    } catch (failure) {
+      if (lifecycle.revision == revision) onError(failure);
+      return;
+    }
+    if (lifecycle.revision != revision || lifecycle.desired) return;
+    markFailed();
+    if (retry) schedule();
   }
 
   void schedule() {

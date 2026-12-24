@@ -2,13 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../domains/clash_profile.dart';
+import '../platform/file_dialogs.dart';
 import '../repositories/profile_repository.dart';
 import '../storage/atomic_file.dart';
 import '../utils/bounded_http.dart';
@@ -113,15 +113,8 @@ class ProfileService extends GetxService {
   });
 
   Future<ClashProfile?> importFile() async {
-    final selection = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['yaml', 'yml', 'json'],
-    );
-    if (selection == null) return null;
-    final path = selection.files.single.path;
-    if (path == null) {
-      throw const FileSystemException('The selected file cannot be read.');
-    }
+    final path = await pickLocalFile(const ['yaml', 'yml', 'json']);
+    if (path == null) return null;
     return _mutate(
       () async => _save(
         name: p.basenameWithoutExtension(path),

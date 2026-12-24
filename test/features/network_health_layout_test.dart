@@ -12,43 +12,39 @@ import 'package:dclash_flutter/configs/theme/app_theme.dart';
 import 'package:dclash_flutter/domains/core_status.dart';
 import 'package:dclash_flutter/domains/network_health.dart';
 import 'package:dclash_flutter/domains/network_health_report.dart';
+import 'package:dclash_flutter/platform/file_dialogs.dart';
 import 'package:dclash_flutter/services/core_service.dart';
+import 'package:dclash_flutter/services/file_export_service.dart';
 import 'package:dclash_flutter/services/health_history_service.dart';
 import 'package:dclash_flutter/services/profile_service.dart';
 import 'package:dclash_flutter/services/settings_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:get/get.dart';
 
 import '../support/diagnostic_core.dart';
 import '../support/health_host.dart';
 
-class _ReportFilePicker extends FilePicker {
+class _ReportFilePicker {
   String? path;
   String? name;
-  FileType? type;
-  List<String>? extensions;
+  String? extension;
   Uint8List? reportBytes;
   bool fail = false;
 
-  @override
-  Future<String?> saveFile({
-    String? dialogTitle,
-    String? fileName,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Uint8List? bytes,
-    bool lockParentWindow = false,
+  Future<SaveTarget?> saveFile({
+    required String dialogTitle,
+    required String fileName,
+    required Uint8List bytes,
+    String? extension,
   }) async {
+    this.extension = extension;
     name = fileName;
-    this.type = type;
-    extensions = allowedExtensions;
     reportBytes = bytes;
     if (fail) throw StateError('report export unavailable');
-    return path;
+    final location = path;
+    return location == null ? null : (location: location, written: true);
   }
 }
 
@@ -208,15 +204,19 @@ void main() {
     'export supplies sanitized TXT, handles cancellation and failure',
     (tester) async {
       final picker = _ReportFilePicker();
-      FilePicker.platform = picker;
-      addTearDown(() => FilePicker.platform = FilePickerIO());
       final entry = historyReport(3, id: 'export');
-      await tester.pumpWidget(app(NetworkHealthReportView(entry: entry)));
+      await tester.pumpWidget(
+        app(
+          NetworkHealthReportView(
+            entry: entry,
+            fileExport: FileExportService(savePicker: picker.saveFile),
+          ),
+        ),
+      );
 
       await tester.tap(find.byTooltip('Export report'));
       await tester.pumpAndSettle();
-      expect(picker.type, FileType.custom);
-      expect(picker.extensions, ['txt']);
+      expect(picker.extension, 'txt');
       expect(picker.name, 'dclash-network-health-20261023T120300000Z.txt');
       expect(utf8.decode(picker.reportBytes!), formatHealthReport(entry));
       expect(utf8.decode(picker.reportBytes!), isNot(contains('private')));

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dclash_flutter/platform/core_rpc.dart';
 import 'package:dclash_flutter/platform/core_runtime.dart';
@@ -68,6 +69,50 @@ void main() {
       expect(calls.where((c) => c.method == 'getRunTime'), isEmpty);
     },
   );
+
+  test('only a current user stop becomes a normal lifecycle event', () async {
+    const core = MethodChannel('com.cloudrift.dclash/core');
+    messenger.setMockMethodCallHandler(core, (call) async {
+      final req = jsonDecode(call.arguments as String);
+      return Uint8List.fromList(
+        utf8.encode(jsonEncode({'id': req['id'], 'result': true})),
+      );
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(core, null));
+    int? revision;
+    respond = (call) async {
+      if (call.method == 'start') {
+        revision = call.arguments as int;
+        return {'revision': revision, 'started': true};
+      }
+      return call.method == 'getSdkInt' ? 36 : '';
+    };
+    await runtime.open('.', {});
+    final events = <Map<String, dynamic>>[];
+    final sub = runtime.events.listen(events.add);
+    addTearDown(sub.cancel);
+    Future<void> deliver(Map<String, Object?> details) =>
+        messenger.handlePlatformMessage(
+          channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('stopped', details),
+          ),
+          (_) {},
+        );
+    await runtime.start({});
+    await deliver({'revision': -1, 'requested': true});
+    await deliver({'revision': revision, 'requested': true});
+    await deliver({'revision': revision, 'requested': true});
+    await runtime.start({});
+    await deliver({
+      'revision': revision,
+      'code': 'vpn_permission',
+      'message': 'Revoked',
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(events.map((e) => e['type']), ['stopped', 'crash']);
+    expect(events.last['code'], 'vpn_permission');
+  });
 
   for (final stage in ['syncState', 'start']) {
     test(

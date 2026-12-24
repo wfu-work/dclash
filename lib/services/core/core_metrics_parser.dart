@@ -6,7 +6,7 @@ Map<String, dynamic> coreMap(dynamic value) =>
 int coreInteger(dynamic value) =>
     value is num ? value.toInt() : int.tryParse('$value') ?? 0;
 
-ClashConnection parseConnection(Map c) {
+ClashConnection parseConnection(Map c, {DateTime? startedAt}) {
   final meta = c['metadata'];
   final metadata = meta is Map ? meta : const {};
   String firstValue(String first, String fallback) {
@@ -25,7 +25,8 @@ ClashConnection parseConnection(Map c) {
     chains: (c['chains'] as List? ?? []).whereType<String>().toList(),
     upload: coreInteger(c['upload']),
     download: coreInteger(c['download']),
-    startedAt: DateTime.tryParse('${c['start']}') ?? DateTime.now(),
+    startedAt:
+        startedAt ?? DateTime.tryParse('${c['start']}') ?? DateTime.now(),
     process: firstValue('process', 'processPath'),
   );
 }
@@ -39,9 +40,28 @@ int memoryBytes(Map<String, dynamic> stats) {
             coreInteger(stats['runtimeOther']);
 }
 
-List<ClashConnection> parseConnections(Map<String, dynamic> snapshot) =>
-    (snapshot['connections'] as List? ?? [])
-        .whereType<Map>()
-        .take(10000)
-        .map(parseConnection)
-        .toList();
+/// Reuse parsed native timestamps across adjacent snapshots only. Never keep
+/// the raw metadata, counters or a cache of every connection ever observed.
+class ConnectionSnapshotParser {
+  Map<String, DateTime> _starts = const {};
+
+  void clear() => _starts = const {};
+
+  List<ClashConnection> parse(Map<String, dynamic> snapshot) {
+    final starts = <String, DateTime>{};
+    final connections = <ClashConnection>[];
+    final rows = snapshot['connections'];
+    if (rows is List) {
+      for (final row in rows.whereType<Map>().take(10000)) {
+        final key = '${row['start']}';
+        final time = _starts[key] ?? DateTime.tryParse(key);
+        if (time != null && key.length <= 64) starts[key] = time;
+        connections.add(
+          parseConnection(row, startedAt: time ?? DateTime.now()),
+        );
+      }
+    }
+    _starts = starts;
+    return connections;
+  }
+}

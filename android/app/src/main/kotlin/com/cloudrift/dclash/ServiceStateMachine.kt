@@ -108,7 +108,7 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
             }
         }
         if (dropped) {
-            host.notifyStopped()
+            host.notifyStopped(ListenerFailure("process_exit", "Android service disconnected"))
         }
     }
 
@@ -124,20 +124,19 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
         startFromPreferences()
     }
 
-    suspend fun handleStopAction() {
+    suspend fun handleStopAction(failure: ListenerFailure? = null) {
         if (!isRunRequested) {
             return
         }
         host.showToast(sharedState.stopTip)
-        requestStop().await()
-        host.notifyStopped()
+        if (requestStop().await()) host.notifyStopped(failure)
     }
 
     suspend fun handleVpnRevokeAction() {
         if (host.runtime?.vpn != true) {
             return
         }
-        handleStopAction()
+        handleStopAction(ListenerFailure("vpn_permission", "VPN permission was revoked"))
     }
 
     fun requestStart(): Deferred<StartOutcome> {

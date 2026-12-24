@@ -36,6 +36,7 @@ internal class NetworkObserveModule(private val service: Service) : ServiceModul
     private val handler = Handler(networkObserveLooper)
     private var currentDnsList = listOf<String>()
     private var currentNetwork: Network? = null
+    private var observing = false
 
     private val request = NetworkRequest.Builder().apply {
         addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
@@ -80,14 +81,17 @@ internal class NetworkObserveModule(private val service: Service) : ServiceModul
 
     // A switch arrives as a burst, and a network that just came up has no DNS
     // until its link properties follow; the Core flushes its cache per list.
+    @Synchronized
     private fun scheduleUpdateDns() {
+        if (!observing) return
         handler.removeCallbacks(updateDnsTask)
         handler.postDelayed(updateDnsTask, DNS_UPDATE_DELAY_MILLIS)
     }
 
+    @Synchronized
     override fun start() {
-        updateDns()
         connectivity?.registerNetworkCallback(request, callback)
+        observing = true
     }
 
     private fun networkPriority(entry: Map.Entry<Network, NetworkInfo>): Int {
@@ -111,6 +115,9 @@ internal class NetworkObserveModule(private val service: Service) : ServiceModul
 
     @Synchronized
     private fun updateDns() {
+        // Android can still deliver a queued callback after unregistering.
+        // A retired service must never replace the next session's DNS.
+        if (!observing) return
         val preferred = networkInfos.entries.minByOrNull(::networkPriority)
         val dnsList = preferred
             ?.value
@@ -131,14 +138,20 @@ internal class NetworkObserveModule(private val service: Service) : ServiceModul
         currentNetwork = network
     }
 
+    @Synchronized
     override fun stop() {
+        if (!observing) return
+        observing = false
         handler.removeCallbacksAndMessages(null)
         try {
             connectivity?.unregisterNetworkCallback(callback)
         } finally {
             networkInfos.clear()
-            updateDns()
             currentNetwork = null
+            if (currentDnsList.isNotEmpty()) {
+                currentDnsList = emptyList()
+                Core.updateDNS("")
+            }
         }
     }
 }
