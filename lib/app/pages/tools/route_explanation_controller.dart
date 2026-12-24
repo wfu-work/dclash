@@ -3,13 +3,13 @@ import 'dart:async';
 import 'package:get/get.dart';
 
 import '../../../domains/route_explanation.dart';
-import '../../../services/core_service.dart';
+import '../../../services/core_ports.dart';
 import '../../../platform/core_rpc.dart';
 import 'network_diagnostics_controller.dart';
 
 class RouteExplanationController extends GetxController {
   RouteExplanationController(this.core);
-  final CoreService core;
+  final CoreDiagnosticsPort core;
   final loading = false.obs;
   final result = Rxn<RouteExplanation>();
   final error = RxnString();
@@ -19,7 +19,7 @@ class RouteExplanationController extends GetxController {
   bool _disposed = false;
 
   String get defaultUrl {
-    final value = '${core.settings.fields['testUrl'] ?? ''}';
+    final value = core.settings.network.testUrl;
     return NetworkDiagnosticsController.parseUrl(value) != null
         ? value
         : 'https://www.gstatic.com/generate_204';
@@ -30,7 +30,7 @@ class RouteExplanationController extends GetxController {
     super.onInit();
     _workers.add(ever(core.routeState, (_) => _invalidate()));
     _workers.add(
-      everAll([core.status, core.groups, core.settings.fields], (_) {
+      everAll([core.status, core.groups, core.settings.networkState], (_) {
         _invalidate();
       }),
     );
@@ -66,10 +66,8 @@ class RouteExplanationController extends GetxController {
     try {
       await core.setRouteWatching(this, enabled: true);
       if (!_current(generation)) return;
-      final response = await core.invoke('explainRoute', {
-        'url': uri.toString(),
-      });
-      if (!_current(generation) || response is! Map) return;
+      final response = await core.diagnostics.explainRoute(uri);
+      if (!_current(generation) || response == null) return;
       final explanation = RouteExplanation.fromMap(response);
       final route = core.routeState;
       if (route['core-epoch'] != explanation.stamp.coreEpoch ||

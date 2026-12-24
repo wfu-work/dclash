@@ -402,18 +402,9 @@ class DesktopIntegrationService extends GetxService with WindowListener {
   }
 
   Future<void> _setRuntimeSetting(String key, bool value) async {
-    final previous = settings.fields[key];
     try {
-      await settings.set(key, value);
-      if (core.running) await core.reload();
+      await core.runtimeSettings.set(key, value);
     } on Object catch (error) {
-      if (settings.fields[key] != previous) {
-        try {
-          await settings.set(key, previous);
-        } on Object catch (rollback) {
-          _report('Could not restore $key after reload failure: $rollback');
-        }
-      }
       _report(error);
     }
   }

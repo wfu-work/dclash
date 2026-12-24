@@ -32,7 +32,9 @@ class DashboardController extends GetxController {
   void onInit() {
     super.onInit();
     _route = _routeFingerprint();
-    _routeWorker = everAll([core.status, core.groups, settings.fields], (_) {
+    _routeWorker = everAll([core.status, core.groups, settings.networkState], (
+      _,
+    ) {
       final route = _routeFingerprint();
       if (_route == route) return;
       _route = route;
@@ -88,16 +90,8 @@ class DashboardController extends GetxController {
     await core.switchPortAndReconnect(conflict, newPort);
   }
 
-  Future<void> changeSetting(String key, dynamic value) async {
-    final previous = settings.fields[key];
-    await settings.set(key, value);
-    try {
-      if (core.running) await core.reload();
-    } on Object {
-      await settings.set(key, previous);
-      rethrow;
-    }
-  }
+  Future<void> changeSetting(String key, dynamic value) =>
+      core.runtimeSettings.set(key, value);
 
   Future<void> detectIp() async {
     if (checking.value) return;
@@ -112,12 +106,7 @@ class DashboardController extends GetxController {
     outboundDetectedAt.value = null;
     checking.value = true;
     try {
-      final response = await core.invoke('outboundIp', {
-        'proxy-name': '',
-        'urls': ['https://api.ipify.org?format=json'],
-        'timeout': 8000,
-      });
-      final result = Map<String, dynamic>.from(response as Map);
+      final result = await core.diagnostics.outboundIp();
       if (result['error'] != null && result['error'] != '') {
         throw StateError('${result['error']}');
       }
@@ -151,18 +140,13 @@ class DashboardController extends GetxController {
     final generation = _probeGeneration;
     checkingServices.value = true;
     try {
-      final result = await core.invoke('serviceCheck', {
-        'proxy-name': '',
-        'names': ['google', 'github', 'youtube', 'chatgpt'],
-        'timeout': 8000,
-      });
-      final items = result is List
-          ? result
-          : (result is Map ? result['items'] as List? ?? [] : []);
+      final items = await core.diagnostics.checkServices(
+        ['google', 'github', 'youtube', 'chatgpt'],
+        proxy: '',
+        timeout: 8000,
+      );
       if (!isClosed && generation == _probeGeneration) {
-        serviceChecks.assignAll(
-          items.whereType<Map>().map(Map<String, dynamic>.from),
-        );
+        serviceChecks.assignAll(items);
       }
     } finally {
       if (generation == _probeGeneration) checkingServices.value = false;

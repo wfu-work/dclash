@@ -72,8 +72,8 @@ func StopTun() {
 	core.StopTun()
 }
 
-func StartListener() {
-	core.StartListener()
+func StartListener() string {
+	return core.StartListener()
 }
 
 func StopListener() {

@@ -32,7 +32,7 @@ class RecordingCore extends CoreService {
   @override
   Future<void> closeAll() async => calls.add('closeAll');
   @override
-  Future<void> reload() async => calls.add('reload');
+  Future<void> reconcileProfile() async => calls.add('reconcileProfile');
   @override
   Future<void> stop() async {
     calls.add('stop');
@@ -146,7 +146,7 @@ void main() {
       final controller = ProfilesController(profiles, core);
       await controller.refreshProfile(profile);
       expect(profiles.calls, ['refresh:profile']);
-      expect(core.calls, ['reload']);
+      expect(core.calls, ['reconcileProfile']);
       await controller.remove(profile);
       expect(core.calls.last, 'stop');
       expect(profiles.calls.last, 'remove:profile');

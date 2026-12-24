@@ -93,7 +93,10 @@ object ServiceController {
         }
 
         val currentBinding = binding ?: return@withLock false
-        val result = currentBinding.useService { service -> service.start() }
+        val result = currentBinding.useService { service ->
+            service.start()
+            requireListenerStarted(Core.startListener())
+        }
         if (result.isFailure) {
             GlobalState.log("Unable to start background service: ${result.exceptionOrNull()}")
             currentBinding.stopIfConnected()
@@ -101,10 +104,11 @@ object ServiceController {
                     GlobalState.log("Unable to clean up failed background service start: $error")
                 }
             release()
+            val failure = result.exceptionOrNull()
+            if (failure is ListenerFailure) throw failure
             return@withLock false
         }
 
-        Core.startListener()
         runtime = ServiceRuntime(
             vpn = options.enable,
             startedAtMillis = runtime?.startedAtMillis ?: System.currentTimeMillis(),

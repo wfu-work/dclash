@@ -79,8 +79,7 @@ class NetworkTimelineService extends GetxService {
     _status = core.status.value.name;
     _error = core.error.value ?? '';
     _settingsFingerprint = _fingerprint();
-    _lastRetentionDays =
-        settings.fields['historyRetentionDays'] as int? ?? retention.inDays;
+    _lastRetentionDays = settings.observability.historyRetentionDays;
     _routeEpoch = core.routeState['core-epoch'] as int?;
     _routePicks = core.routeState['picks-version'] as int?;
     _trafficSaveError = traffic.saveError.value;
@@ -91,15 +90,14 @@ class NetworkTimelineService extends GetxService {
     _workers.add(ever(core.error, (value) => _onError(value?.toString())));
     _workers.add(ever(core.routeState, (_) => _onRoute()));
     _workers.add(
-      ever(settings.fields, (_) {
-        _onSettings();
-        final days =
-            settings.fields['historyRetentionDays'] as int? ?? retention.inDays;
+      ever(settings.observabilityState, (_) {
+        final days = settings.observability.historyRetentionDays;
         if (days == _lastRetentionDays) return;
         _lastRetentionDays = days;
         if (_prune()) _schedulePersist();
       }),
     );
+    _workers.add(ever(settings.networkState, (_) => _onSettings()));
     _workers.add(ever(health.entries, (_) => _onHealthReports()));
     _workers.add(ever(core.logs, (_) => _onLogs()));
     _workers.add(
@@ -153,11 +151,11 @@ class NetworkTimelineService extends GetxService {
   }
 
   String _fingerprint() => jsonEncode([
-    settings.fields['mode'],
-    settings.fields['systemProxy'],
-    settings.fields['tunEnabled'],
-    settings.fields['mixedPort'],
-    settings.fields['dnsOverride'].toString().isNotEmpty,
+    settings.network.mode,
+    settings.network.systemProxy,
+    settings.network.tunEnabled,
+    settings.network.mixedPort,
+    settings.network.dnsOverride.toString().isNotEmpty,
   ]);
 
   void _onSettings() {
@@ -289,7 +287,7 @@ class NetworkTimelineService extends GetxService {
     String detail = '',
     DateTime? occurredAt,
   }) {
-    if (settings.fields['recordTimeline'] == false) return;
+    if (settings.observability.recordTimeline == false) return;
     final event = NetworkTimelineEvent.create(
       kind: kind,
       severity: severity,
@@ -321,10 +319,7 @@ class NetworkTimelineService extends GetxService {
   bool _prune() {
     final before = entries.length;
     final cutoff = _clock().toUtc().subtract(
-      Duration(
-        days:
-            settings.fields['historyRetentionDays'] as int? ?? retention.inDays,
-      ),
+      Duration(days: settings.observability.historyRetentionDays),
     );
     entries.removeWhere((entry) => entry.occurredAt.isBefore(cutoff));
     entries.sort((a, b) => b.occurredAt.compareTo(a.occurredAt));

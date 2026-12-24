@@ -13,6 +13,7 @@ import '../repositories/profile_repository.dart';
 import '../storage/atomic_file.dart';
 import '../utils/bounded_http.dart';
 import '../utils/yaml_config.dart';
+import 'committed_state.dart';
 
 class ProfileService extends GetxService {
   ProfileService({this._directory});
@@ -25,6 +26,8 @@ class ProfileService extends GetxService {
   late ProfileRepository _repository;
   final profiles = <ClashProfile>[].obs;
   final activeId = RxnString();
+  int _commitVersion = 0;
+  int get commitVersion => _commitVersion;
   final updating = <String>{}.obs;
   final error = RxnString();
   ClashProfile? get active =>
@@ -37,8 +40,7 @@ class ProfileService extends GetxService {
     _directory ??= await getApplicationSupportDirectory();
     _repository = ProfileRepository(_directory!);
     final state = await _repository.read();
-    profiles.assignAll(state.profiles);
-    activeId.value = state.activeId;
+    _publish(state.profiles, state.activeId);
     _refreshTimer?.cancel();
     _refreshTimer = Timer.periodic(
       const Duration(minutes: 15),
@@ -262,14 +264,13 @@ class ProfileService extends GetxService {
     if (profile.path != old.path || profile.source != old.source) {
       throw const FormatException('Profile source cannot be changed.');
     }
-    if (profile.autoUpdateHours < 0 ||
-        profile.autoUpdateHours > 8760 ||
-        profile.script.length > 1024 * 1024) {
-      throw const FormatException(
-        'Invalid profile update interval or oversized script.',
-      );
+    if (profile.autoUpdateHours < 0 || profile.autoUpdateHours > 8760) {
+      throw const FormatException('Invalid profile update interval.');
     }
     if (profile.source == ProfileSource.remote) validateHttpUri(profile.url);
+    if (profile.script != old.script) {
+      ProfileRepository.validateEditedScript(profile.script);
+    }
     final next = [...profiles];
     next[next.indexWhere((item) => item.id == profile.id)] = profile.copyWith(
       name: _safeName(profile.name),
@@ -303,35 +304,41 @@ class ProfileService extends GetxService {
     },
   );
 
-  Future<void> restoreSnapshot(Map<String, dynamic> snapshot) =>
-      _mutate(() async {
-        final prepared = await compute(validateSnapshot, snapshot);
-        final previousPaths = [for (final profile in profiles) profile.path];
-        final staged = <String>[];
-        try {
-          final restored = <ClashProfile>[];
-          for (final entry in prepared) {
-            final path = await _repository.stage(
-              entry['id'] as String,
-              entry['content'] as String,
-            );
-            staged.add(path);
-            restored.add(ClashProfile.fromJson({...entry, 'path': path}));
-          }
-          await _commit(restored, snapshot['activeId'] as String?);
-          final kept = staged.toSet();
-          for (final oldPath in previousPaths) {
-            if (!kept.contains(oldPath)) {
-              await _discardBestEffort(oldPath);
-            }
-          }
-        } catch (_) {
-          for (final path in staged) {
-            await _repository.discard(path);
-          }
-          rethrow;
+  Future<void> restoreSnapshot(
+    Map<String, dynamic> snapshot, {
+    CommitProfileIndex? commitIndex,
+  }) => _mutate(() async {
+    final prepared = await compute(validateSnapshot, snapshot);
+    final previousPaths = [for (final profile in profiles) profile.path];
+    final staged = <String>[];
+    try {
+      final restored = <ClashProfile>[];
+      for (final entry in prepared) {
+        final path = await _repository.stage(
+          entry['id'] as String,
+          entry['content'] as String,
+        );
+        staged.add(path);
+        restored.add(ClashProfile.fromJson({...entry, 'path': path}));
+      }
+      await _commit(
+        restored,
+        snapshot['activeId'] as String?,
+        commitIndex: commitIndex,
+      );
+      final kept = staged.toSet();
+      for (final oldPath in previousPaths) {
+        if (!kept.contains(oldPath)) {
+          await _discardBestEffort(oldPath);
         }
-      });
+      }
+    } catch (_) {
+      for (final path in staged) {
+        await _repository.discard(path);
+      }
+      rethrow;
+    }
+  });
 
   Future<void> _discardBestEffort(String path) async {
     try {
@@ -368,9 +375,8 @@ class ProfileService extends GetxService {
       entry['name'] = _safeName(entry['name'] as String);
       final profile = ClashProfile.fromJson({...entry, 'path': ''});
       if (profile.source == ProfileSource.remote) validateHttpUri(profile.url);
-      if (profile.script.length > 1024 * 1024 ||
-          profile.autoUpdateHours < 0 ||
-          profile.autoUpdateHours > 8760) {
+      ProfileRepository.validateStoredScript(profile.script);
+      if (profile.autoUpdateHours < 0 || profile.autoUpdateHours > 8760) {
         throw const FormatException('Invalid profile metadata in backup.');
       }
       result.add(entry);
@@ -385,10 +391,40 @@ class ProfileService extends GetxService {
     parseConfig(content);
   }
 
-  Future<void> _commit(List<ClashProfile> next, String? selected) async {
-    await _repository.commit(next, selected);
-    profiles.assignAll(next);
-    activeId.value = selected;
+  Future<void> _commit(
+    List<ClashProfile> next,
+    String? selected, {
+    CommitProfileIndex? commitIndex,
+  }) async {
+    await _repository.commit(next, selected, commitIndex: commitIndex);
+    _publish(next, selected);
+  }
+
+  void _publish(List<ClashProfile> next, String? selected) {
+    _commitVersion++;
+    // RxList.assignAll emits a transient empty list before the replacement.
+    final committed = List<ClashProfile>.unmodifiable(next);
+    publishCommitted(() => profiles.value = committed);
+    publishCommitted(() => activeId.value = selected);
+  }
+
+  /// Read both fields after the synchronous publish, once per commit. Keeping
+  /// the list and selection observable separately is useful to the views.
+  Worker watchCommitted(void Function(ProfileSnapshot) listener) {
+    var scheduled = false;
+    var disposed = false;
+    final worker = everAll([profiles, activeId], (_) {
+      if (scheduled) return;
+      scheduled = true;
+      scheduleMicrotask(() {
+        scheduled = false;
+        if (!disposed) listener(ProfileSnapshot(profiles, active));
+      });
+    });
+    return Worker(() async {
+      disposed = true;
+      worker.dispose();
+    }, 'profile commits');
   }
 
   ClashProfile _find(String id) =>
@@ -468,4 +504,12 @@ class ProfileService extends GetxService {
 class ProfileUpdateFailure {
   const ProfileUpdateFailure(this.id, this.name);
   final String id, name;
+}
+
+class ProfileSnapshot {
+  ProfileSnapshot(Iterable<ClashProfile> profiles, this.active)
+    : ids = Set.unmodifiable(profiles.map((profile) => profile.id));
+
+  final Set<String> ids;
+  final ClashProfile? active;
 }

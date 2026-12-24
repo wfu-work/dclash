@@ -117,4 +117,5 @@ dependencies {
     implementation(project(":core"))
     implementation(libs.core.splashscreen)
     implementation(libs.gson)
+    testImplementation(libs.junit)
 }

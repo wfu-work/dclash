@@ -3,14 +3,15 @@ import 'dart:convert';
 
 import 'package:get/get.dart';
 
+import '../../../domains/clash_profile.dart';
 import '../../../domains/network_diagnostics.dart';
 import '../../../platform/core_rpc.dart';
-import '../../../services/core_service.dart';
+import '../../../services/core_ports.dart';
 
 class NetworkDiagnosticsController extends GetxController {
   NetworkDiagnosticsController(this.core);
 
-  final CoreService core;
+  final CoreDiagnosticsPort core;
   final proxyName = ''.obs;
   final compareEnabled = false.obs;
   final comparisonProxyName = 'DIRECT'.obs;
@@ -26,7 +27,7 @@ class NetworkDiagnosticsController extends GetxController {
   final _workers = <Worker>[];
   int _generation = 0;
   bool _disposed = false;
-  String _context = '';
+  late (ClashProfile?, String) _context;
   DiagnosticStamp? _route;
 
   bool get busy => probing.value || checkingServices.value;
@@ -49,42 +50,42 @@ class NetworkDiagnosticsController extends GetxController {
   void onInit() {
     super.onInit();
     _context = _fingerprint();
+    void refreshContext() {
+      final next = _fingerprint();
+      if (next == _context) return;
+      _context = next;
+      _invalidate();
+      if (!routes.contains(proxyName.value)) proxyName.value = '';
+      _ensureComparisonRoute();
+    }
+
     _workers.add(
-      everAll(
-        [
-          core.status,
-          core.groups,
-          core.providers,
-          core.settings.fields,
-          core.profiles.activeId,
-          core.profiles.profiles,
-        ],
-        (_) {
-          final next = _fingerprint();
-          if (next == _context) return;
-          _context = next;
-          _invalidate();
-          if (!routes.contains(proxyName.value)) proxyName.value = '';
-          _ensureComparisonRoute();
-        },
-      ),
+      everAll([
+        core.status,
+        core.groups,
+        core.providers,
+        core.settings.networkState,
+      ], (_) => refreshContext()),
     );
+    _workers.add(core.profiles.watchCommitted((_) => refreshContext()));
     _workers.add(ever(core.routeState, (_) => _acceptRoute()));
     _acceptRoute();
   }
 
-  String _fingerprint() => jsonEncode([
-    core.status.value.name,
-    core.settings.fields['mode'],
-    core.profiles.active?.toJson(),
-    for (final group in core.groups)
-      [
-        group.name,
-        group.selected,
-        group.nodes.map((node) => [node.name, node.type]).toList(),
-      ],
-    core.providers,
-  ]);
+  (ClashProfile?, String) _fingerprint() => (
+    core.profiles.active,
+    jsonEncode([
+      core.status.value.name,
+      core.settings.network.mode,
+      for (final group in core.groups)
+        [
+          group.name,
+          group.selected,
+          group.nodes.map((node) => [node.name, node.type]).toList(),
+        ],
+      core.providers,
+    ]),
+  );
 
   void _acceptRoute() {
     if (core.routeState.isEmpty) {
@@ -191,18 +192,17 @@ class NetworkDiagnosticsController extends GetxController {
       // Each request carries its own route. Neither probe changes group picks.
       await Future.wait(
         targets.map((route) async {
-          final response = await core.invoke('probe', {
-            'url': uri.toString(),
-            'proxy-name': route,
-            'timeout': timeout.value,
-            'max-body': 0,
-          });
+          final response = await core.diagnostics.probeUrl(
+            uri,
+            route,
+            timeout.value,
+          );
           if (!_current(generation)) return;
           if (response == null) throw StateError('diagnosticBusy'.tr);
           final result = UrlDiagnosticResult(
             requestedUrl: uri.toString(),
             proxyName: route,
-            data: response as Map,
+            data: response,
           );
           if (await _acceptResult(generation, result.stamp)) {
             urlResults.add(result);
@@ -242,18 +242,13 @@ class NetworkDiagnosticsController extends GetxController {
           try {
             // One service per call gives incremental results and isolates
             // failures. Three workers keep the core's shared probe pool free.
-            final response = await core.invoke('serviceCheck', {
-              'proxy-name': selected,
-              'names': [item.id],
-              'timeout': timeout.value,
-            });
-            if (!_current(generation)) return;
-            final items = response is List
-                ? response
-                : (response as Map)['items'] as List;
-            final data = items.whereType<Map>().firstWhere(
-              (data) => data['name'] == item.id,
+            final items = await core.diagnostics.checkServices(
+              [item.id],
+              proxy: selected,
+              timeout: timeout.value,
             );
+            if (!_current(generation)) return;
+            final data = items.firstWhere((data) => data['name'] == item.id);
             final result = ServiceDiagnosticResult.fromMap(data);
             if (await _acceptResult(generation, result.stamp!)) {
               serviceResults[item.id] = result;

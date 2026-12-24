@@ -32,8 +32,7 @@ class ProxiesController extends GetxController {
   void onInit() {
     super.onInit();
     grid.value = settings.fields['proxyLayout'] != 'list';
-    _workers.add(ever(core.profiles.profiles, (_) => refreshPreview()));
-    _workers.add(ever(core.profiles.activeId, (_) => refreshPreview()));
+    _workers.add(core.profiles.watchCommitted((_) => refreshPreview()));
     _workers.add(ever(core.status, (_) => refreshPreview()));
     refreshPreview();
   }

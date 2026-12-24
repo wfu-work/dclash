@@ -545,9 +545,7 @@ class _SettingsViewState extends State<SettingsView> {
       );
       if (!confirmed || !context.mounted) return;
       if (_helperCoreActive) throw StateError('helperStopFirst'.tr);
-      await controller.core.invoke(
-        uninstall ? 'uninstallHelper' : 'installHelper',
-      );
+      await controller.core.manageHelper(uninstall: uninstall);
       if (!context.mounted) return;
       AppMessage.success(
         context,

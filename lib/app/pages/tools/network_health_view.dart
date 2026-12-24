@@ -5,7 +5,7 @@ import 'package:get/get.dart';
 import '../../../configs/app_services_bridge.dart';
 import '../../../domains/network_health.dart';
 import '../../../platform/network_health_host.dart';
-import '../../../services/core_service.dart';
+import '../../../services/core_ports.dart';
 import '../../../services/health_history_service.dart';
 import '../../widgets/app_widgets.dart';
 import '../logs/logs_view.dart';
@@ -21,7 +21,7 @@ class NetworkHealthView extends StatefulWidget {
 
   final NetworkHealthHost? host;
   final HealthHistoryService? history;
-  final CoreService? core;
+  final CoreDiagnosticsPort? core;
 
   @override
   State<NetworkHealthView> createState() => _NetworkHealthViewState();

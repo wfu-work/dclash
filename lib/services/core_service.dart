@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../domains/clash_connection.dart';
+import '../domains/clash_profile.dart';
 import '../domains/core_status.dart';
 import '../domains/proxy_group.dart';
 import '../domains/traffic_statistics.dart';
@@ -19,12 +20,16 @@ import '../platform/core_runtime.dart';
 import '../platform/helper_client.dart';
 import '../platform/port_conflict.dart';
 import '../platform/startup.dart';
-import '../storage/atomic_file.dart';
-import 'config_builder.dart';
+import 'core/core_config_applier.dart';
 import 'core/core_config_reconciler.dart';
+import 'core/core_diagnostics.dart';
 import 'core/core_event_batcher.dart';
+import 'core/core_metrics_parser.dart';
+import 'core/core_port_checker.dart';
 import 'core/core_proxy_selection_store.dart';
 import 'core/core_recovery_controller.dart';
+import 'core/core_runtime_poller.dart';
+import 'core/runtime_settings.dart';
 import 'core_ports.dart';
 import 'profile_service.dart';
 import 'settings_service.dart';
@@ -33,6 +38,7 @@ class CoreService extends GetxService
     with WidgetsBindingObserver
     implements
         CoreActivityPort,
+        CoreDiagnosticsPort,
         CoreLifecyclePort,
         CoreProfilePort,
         CoreProxyPort {
@@ -83,6 +89,7 @@ class CoreService extends GetxService
   final ProfileService profiles;
   @override
   final SettingsService settings;
+  @override
   final bool preview;
   final CoreRuntime Function() _runtimeFactory;
   final Future<Directory> Function() _supportDirectory;
@@ -96,9 +103,26 @@ class CoreService extends GetxService
   late final CoreRecoveryController _recovery;
   late final CoreEventBatcher _eventBatcher;
   late final CoreProxySelectionStore _selectionStore;
+  @override
+  late final diagnostics = CoreDiagnostics(invoke);
+  late final runtimeSettings = RuntimeSettings(settings, () {
+    _settingsTimer?.cancel();
+    return _lifecycle.desired && !_maintenance
+        ? _lifecycle.request(true)
+        : Future.value();
+  });
+  late final _configApplier = CoreConfigApplier(profiles, _selectionStore);
+  late final _ports = CorePortChecker(_portInspector);
+  late final _poller = CoreRuntimePoller(
+    invoke: invoke,
+    isCurrent: (epoch) => running && _runtime != null && epoch == _epoch,
+    interval: () => pollIntervalSeconds,
+    onError: _recordError,
+  );
 
   @override
   final status = CoreStatus.stopped.obs;
+  @override
   final error = RxnString();
   final errorCategory = Rxn<CoreErrorCategory>();
   final portConflict = Rxn<PortConflictInfo>();
@@ -109,22 +133,24 @@ class CoreService extends GetxService
   @override
   final groups = <ProxyGroup>[].obs;
   @override
-  final connections = <ClashConnection>[].obs;
-  final trafficUpdate = Rxn<CoreTrafficUpdate>();
+  RxList<ClashConnection> get connections => _poller.connections;
+  Rxn<CoreTrafficUpdate> get trafficUpdate => _poller.trafficUpdate;
   @override
   final logs = <CoreLog>[].obs;
   @override
   final requests = <Map<String, dynamic>>[].obs;
   @override
   final dnsQueries = <Map<String, dynamic>>[].obs;
+  @override
   final providers = <Map<String, dynamic>>[].obs;
+  @override
   final routeState = <String, dynamic>{}.obs;
   final _routeWatchers = <Object>{};
-  final upload = 0.obs,
-      download = 0.obs,
-      totalUpload = 0.obs,
-      totalDownload = 0.obs,
-      memory = 0.obs;
+  RxInt get upload => _poller.upload;
+  RxInt get download => _poller.download;
+  RxInt get totalUpload => _poller.totalUpload;
+  RxInt get totalDownload => _poller.totalDownload;
+  RxInt get memory => _poller.memory;
   final startedAt = Rxn<DateTime>();
   final version = ''.obs;
   @override
@@ -132,22 +158,21 @@ class CoreService extends GetxService
 
   CoreRuntime? _runtime;
   StreamSubscription<Map<String, dynamic>>? _eventSubscription;
-  Timer? _pollTimer;
-  Worker? _settingsWorker, _profileWorker, _profileContentWorker;
+  Worker? _settingsWorker, _profileWorker, _intervalWorker;
+  Timer? _settingsTimer;
   Set<String> _knownProfileIds = <String>{};
-  bool _selectionPruneScheduled = false;
-  String _observedProfile = '';
+  ClashProfile? _observedProfile;
+  int _profileRevision = 0;
+  ({int revision, int commit, Future<void> result})? _profileApply;
+  int? _manualReloadRevision;
   bool _initialized = false;
-  bool _polling = false;
   bool _foreground = true;
-  int? _scheduledInterval;
-  DateTime? _lastDetailPollAt;
   bool _maintenance = false;
   static const _tileChannel = MethodChannel('com.cloudrift.dclash/tile');
   int _epoch = 0;
   int _runtimeRefreshRevision = 0;
   CoreConfigSnapshot? _appliedSnapshot;
-  String _desiredFingerprint = '';
+  CoreConfigSnapshot? _desiredSnapshot;
 
   @override
   bool get running => status.value == CoreStatus.running;
@@ -177,28 +202,34 @@ class CoreService extends GetxService
         _selectionStore.prune({..._knownProfileIds, ?profiles.active?.id}),
       );
     }
-    _settingsWorker = debounce(settings.fields, (_) {
-      if (running && _scheduledInterval != pollIntervalSeconds) {
-        _schedulePoll(_epoch);
+    _intervalWorker = ever(settings.observabilityState, (_) {
+      if (running && _poller.scheduledInterval != pollIntervalSeconds) {
+        _poller.schedule(_epoch);
       }
-      final currentFingerprint = CoreConfigSnapshot.fromFields(
-        settings.rawFields,
-        profileId: profiles.active?.id,
-      ).fingerprint();
-      if (_lifecycle.desired && _desiredFingerprint != currentFingerprint) {
-        unawaited(reload().catchError(_recordError));
-      }
-    }, time: const Duration(milliseconds: 250));
-    _observedProfile = _profileFingerprint();
-    _profileContentWorker = ever(profiles.profiles, (_) {
-      _scheduleSelectionPrune();
-      final fingerprint = _profileFingerprint();
-      if (fingerprint == _observedProfile) return;
-      _observedProfile = fingerprint;
-      if (_lifecycle.desired) unawaited(reload().catchError(_recordError));
     });
-    _profileWorker = ever(profiles.activeId, (_) {
-      if (_lifecycle.desired) unawaited(reload().catchError(_recordError));
+    _settingsWorker = everAll(
+      [settings.networkState, settings.scriptsVersion],
+      (_) {
+        _settingsTimer?.cancel();
+        _settingsTimer = Timer(const Duration(milliseconds: 250), () {
+          if (_lifecycle.desired &&
+              !_maintenance &&
+              _desiredSnapshot?.sameSettings(settings.rawFields) != true) {
+            unawaited(_lifecycle.request(true).catchError(_recordError));
+          }
+        });
+      },
+    );
+    _observedProfile = profiles.active;
+    _profileWorker = profiles.watchCommitted((snapshot) {
+      final removed = _knownProfileIds.difference(snapshot.ids);
+      _knownProfileIds = snapshot.ids;
+      if (removed.isNotEmpty) {
+        unawaited(_selectionStore.removeProfiles(removed));
+      }
+      if (snapshot.active != _observedProfile) {
+        unawaited(_reconcileProfile(snapshot.active).catchError(_recordError));
+      }
     });
     if (_isAndroid) {
       _tileChannel.setMethodCallHandler((call) async {
@@ -212,19 +243,52 @@ class CoreService extends GetxService
   Future<void> pruneProxySelections(Set<String> validProfileIds) =>
       _selectionStore.prune(validProfileIds);
 
-  void _scheduleSelectionPrune() {
-    if (_selectionPruneScheduled) return;
-    _selectionPruneScheduled = true;
-    scheduleMicrotask(() {
-      _selectionPruneScheduled = false;
-      if (!_initialized) return;
-      final currentIds = profiles.profiles.map((profile) => profile.id).toSet();
-      final removedIds = _knownProfileIds.difference(currentIds);
-      _knownProfileIds = currentIds;
-      if (removedIds.isNotEmpty) {
-        unawaited(_selectionStore.removeProfiles(removedIds));
+  /// The profile observer and the initiating controller share one result.
+  @override
+  Future<void> reconcileProfile() => _reconcileProfile(profiles.active);
+
+  Future<void> _reconcileProfile(ClashProfile? current) {
+    final previous = _observedProfile;
+    _observedProfile = current;
+    if (previous == current) {
+      final apply = _profileApply;
+      if (apply != null &&
+          apply.commit == profiles.commitVersion &&
+          apply.revision == _lifecycle.revision) {
+        return apply.result;
       }
-    });
+      // A later explicit activation may retry rejected content. Unrelated
+      // commits never enter this branch through the profile observer.
+      if (!running || _appliedSnapshot?.profileRevision == _profileRevision) {
+        return Future.value();
+      }
+      return _requestProfileApply();
+    }
+    _profileApply = null;
+    if (previous != null &&
+        current != null &&
+        previous.id == current.id &&
+        previous.path == current.path &&
+        previous.updatedAt == current.updatedAt &&
+        previous.script == current.script &&
+        listEquals(previous.sharedScriptIds, current.sharedScriptIds) &&
+        listEquals(previous.standardRules, current.standardRules) &&
+        previous.matchTarget == current.matchTarget) {
+      return Future.value();
+    }
+    _profileRevision++;
+    return _requestProfileApply();
+  }
+
+  Future<void> _requestProfileApply() {
+    if (!_lifecycle.desired || _maintenance) return Future.value();
+    final result = _lifecycle.request(true);
+    _profileApply = (
+      revision: _lifecycle.revision,
+      commit: profiles.commitVersion,
+      result: result,
+    );
+    return result;
   }
 
   @override
@@ -293,7 +357,9 @@ class CoreService extends GetxService
         ),
       );
     }
-    return _lifecycle.desired ? _lifecycle.request(true) : Future.value();
+    if (!_lifecycle.desired) return Future.value();
+    _manualReloadRevision = _lifecycle.revision + 1;
+    return _lifecycle.request(true);
   }
 
   @override
@@ -320,6 +386,7 @@ class CoreService extends GetxService
   }
 
   Future<void> _applyIntent(bool desired, int revision) async {
+    if (_profileApply?.revision != revision) _profileApply = null;
     if (!desired) {
       status.value = CoreStatus.stopping;
       try {
@@ -344,21 +411,24 @@ class CoreService extends GetxService
       throw failure;
     }
     _clearError();
-    final fields = Map<String, dynamic>.from(settings.fields);
+    final fields = Map<String, dynamic>.from(settings.rawFields);
     final desiredSnapshot = CoreConfigSnapshot.fromFields(
       fields,
       profileId: profile.id,
+      profileRevision: _profileRevision,
     );
-    _desiredFingerprint = desiredSnapshot.fingerprint();
+    _desiredSnapshot = desiredSnapshot;
     if (running && _runtime != null && _appliedSnapshot != null) {
       final plan = CoreConfigReconciler.plan(
         _appliedSnapshot,
         desiredSnapshot,
         isAndroid: _isAndroid,
+        forceProfileApply:
+            revision == _manualReloadRevision &&
+            _appliedSnapshot!.sameSettings(desiredSnapshot.fields),
       );
       switch (plan.tier) {
         case CoreConfigChangeTier.none:
-          await _applyProfile(fields, revision, desiredSnapshot);
           return;
         case CoreConfigChangeTier.liveRuntime:
           await _applyLiveRuntime(plan, fields, revision, desiredSnapshot);
@@ -379,7 +449,7 @@ class CoreService extends GetxService
     try {
       if (_runtime != null) await _tearDown();
       if (revision != _lifecycle.revision) return;
-      await _checkPortsAvailable(fields);
+      await _ports.check(fields);
       if (revision != _lifecycle.revision) return;
       final home = await _supportDirectory();
       await home.create(recursive: true);
@@ -402,15 +472,15 @@ class CoreService extends GetxService
       }
       TrafficAmount? baseline;
       try {
-        final counters = _map(
+        final counters = coreMap(
           await runtime
               .invoke('getTotalTraffic', false)
               .timeout(const Duration(seconds: 1)),
         );
         if (counters['up'] is num && counters['down'] is num) {
           baseline = TrafficAmount(
-            _integer(counters['up']),
-            _integer(counters['down']),
+            coreInteger(counters['up']),
+            coreInteger(counters['down']),
           );
         }
       } on Object {
@@ -422,23 +492,13 @@ class CoreService extends GetxService
         baseline: true,
         totals: baseline,
       );
-      final content = await ConfigBuilder.build(
-        await profiles.readContent(profile),
-        fields,
-        script: profile.script,
-        sharedScriptIds: profile.sharedScriptIds,
-        profileRules: profile.standardRules,
-        matchTarget: profile.matchTarget,
-      );
-      await writePrivateText(File(p.join(home.path, 'config.yaml')), content);
-      final savedSelections = _selectionStore.forProfile(profile.id);
-      fields['selectedMap'] = savedSelections;
-      _messageResult(
-        await runtime.invoke('setupConfig', {
-          'selected-map': savedSelections,
-          'test-url':
-              fields['testUrl'] ?? 'https://www.gstatic.com/generate_204',
-        }),
+      await _configApplier.apply(
+        home: home,
+        profile: profile,
+        fields: fields,
+        runtime: runtime,
+        isCurrent: () =>
+            revision == _lifecycle.revision && identical(runtime, _runtime),
       );
       if (revision != _lifecycle.revision) {
         await _tearDown();
@@ -462,15 +522,15 @@ class CoreService extends GetxService
       if (_routeWatchers.isNotEmpty) {
         try {
           final route = await runtime.invoke('watchRoute', true);
-          if (epoch == _epoch && running) _updateRouteState(_map(route));
+          if (epoch == _epoch && running) _updateRouteState(coreMap(route));
         } on Object {
           // Diagnostic route watching must not fail core startup.
         }
       }
       await refreshRuntime();
-      _schedulePoll(epoch);
+      _poller.schedule(epoch);
     } catch (e) {
-      final failure = await _enrichPortConflict(e, fields);
+      final failure = await _ports.enrich(e, fields);
       _recordError(failure);
       try {
         await _tearDown();
@@ -493,15 +553,15 @@ class CoreService extends GetxService
   ) async {
     final runtime = _runtime;
     if (runtime == null || revision != _lifecycle.revision) return;
-    var current = _appliedSnapshot;
     try {
       if (plan.updateMode) {
         _messageResult(
           await runtime.invoke('updateConfig', {'mode': fields['mode']}),
         );
-        if (current != null) {
-          current = current.withField('mode', fields['mode']);
-        }
+        // A newer request can arrive while the RPC is in flight. Record
+        // accepted side effects before checking for a superseding intent.
+        if (!identical(runtime, _runtime)) return;
+        _appliedSnapshot = _appliedSnapshot?.withField('mode', fields['mode']);
       }
       if (revision != _lifecycle.revision || !identical(runtime, _runtime)) {
         return;
@@ -509,12 +569,8 @@ class CoreService extends GetxService
       if (plan.updateSystemProxy) {
         await runtime.setSystemProxy(fields['systemProxy'] == true, fields);
       }
-      if (revision != _lifecycle.revision || !identical(runtime, _runtime)) {
-        return;
-      }
-      _appliedSnapshot = desiredSnapshot;
+      if (identical(runtime, _runtime)) _appliedSnapshot = desiredSnapshot;
     } catch (e) {
-      if (current != null) _appliedSnapshot = current;
       _recordError(e);
       rethrow;
     }
@@ -534,48 +590,28 @@ class CoreService extends GetxService
     try {
       final home = await _supportDirectory();
       fields['providerDirectory'] = p.join(home.path, 'providers');
-      final content = await ConfigBuilder.build(
-        await profiles.readContent(profile),
-        fields,
-        script: profile.script,
-        sharedScriptIds: profile.sharedScriptIds,
-        profileRules: profile.standardRules,
-        matchTarget: profile.matchTarget,
+      final accepted = await _configApplier.apply(
+        home: home,
+        profile: profile,
+        fields: fields,
+        runtime: runtime,
+        isCurrent: () =>
+            revision == _lifecycle.revision && identical(runtime, _runtime),
       );
-      if (revision != _lifecycle.revision || !identical(runtime, _runtime)) {
-        return;
-      }
-      final file = File(p.join(home.path, 'config.yaml'));
-      final previous = await file.exists() ? await file.readAsString() : null;
-      await writePrivateText(file, content);
-      try {
-        _messageResult(
-          await invoke('setupConfig', {
-            // A UI snapshot may be stale and an automatic group's current
-            // node is not a manual override. Restore only explicit choices.
-            'selected-map': _selectionStore.forProfile(profile.id),
-            'test-url':
-                fields['testUrl'] ?? 'https://www.gstatic.com/generate_204',
-          }),
-        );
-      } catch (e) {
-        if (previous != null) {
-          await writePrivateText(file, previous);
-        } else if (await file.exists()) {
-          await file.delete();
-        }
-        rethrow;
-      }
-      if (revision != _lifecycle.revision || !identical(runtime, _runtime)) {
-        return;
-      }
+      if (!accepted || !identical(runtime, _runtime)) return;
       if (updateSystemProxy) {
+        // setupConfig has succeeded, but the desktop proxy still has its
+        // previous state until the separate platform call succeeds.
+        final previous = _appliedSnapshot!.fields;
+        _appliedSnapshot = desiredSnapshot
+            .withField('systemProxy', previous['systemProxy'])
+            .withField('bypassDomains', previous['bypassDomains']);
+        if (revision != _lifecycle.revision) return;
         await runtime.setSystemProxy(fields['systemProxy'] == true, fields);
-      }
-      if (revision != _lifecycle.revision || !identical(runtime, _runtime)) {
-        return;
+        if (!identical(runtime, _runtime)) return;
       }
       _appliedSnapshot = desiredSnapshot;
+      if (revision != _lifecycle.revision) return;
       await refreshRuntime();
     } catch (e) {
       _recordError(e);
@@ -584,9 +620,7 @@ class CoreService extends GetxService
   }
 
   Future<void> _tearDown() async {
-    _pollTimer?.cancel();
-    _pollTimer = null;
-    _lastDetailPollAt = null;
+    _poller.cancel();
     _eventBatcher.flush();
     final closingEpoch = _epoch++;
     final runtime = _runtime;
@@ -594,12 +628,12 @@ class CoreService extends GetxService
     if (runtime != null) {
       if (startedAt.value != null) {
         try {
-          final snapshot = _map(
+          final snapshot = coreMap(
             await runtime
                 .invoke('getConnections')
                 .timeout(const Duration(seconds: 1)),
           );
-          _publishTrafficSnapshot(snapshot, closingEpoch);
+          _poller.publishTrafficSnapshot(snapshot, closingEpoch);
         } on Object {
           // Statistics must never prevent a failed core from stopping.
         }
@@ -630,14 +664,14 @@ class CoreService extends GetxService
   }
 
   int get pollIntervalSeconds =>
-      !_foreground && settings.fields['reduceBackgroundRefresh'] == true
-      ? settings.fields['backgroundIntervalSeconds'] as int? ?? 5
-      : settings.fields['pollIntervalSeconds'] as int? ?? 1;
+      !_foreground && settings.observability.reduceBackgroundRefresh
+      ? settings.observability.backgroundIntervalSeconds
+      : settings.observability.pollIntervalSeconds;
 
   void setForeground(bool value) {
     if (_foreground == value) return;
     _foreground = value;
-    if (running) _schedulePoll(_epoch);
+    if (running) _poller.schedule(_epoch);
   }
 
   @override
@@ -696,20 +730,6 @@ class CoreService extends GetxService
     }
   }
 
-  void _schedulePoll(int epoch) {
-    _scheduledInterval = pollIntervalSeconds;
-    _pollTimer?.cancel();
-    _pollTimer = Timer(Duration(seconds: pollIntervalSeconds), () async {
-      if (!running || epoch != _epoch) return;
-      try {
-        await _poll(epoch);
-      } catch (e) {
-        if (epoch == _epoch) _recordError(e);
-      }
-      if (running && epoch == _epoch) _schedulePoll(epoch);
-    });
-  }
-
   @override
   Future<void> refreshRuntime() async {
     if (_runtime == null) return;
@@ -724,21 +744,21 @@ class CoreService extends GetxService
         revision != _runtimeRefreshRevision) {
       return;
     }
-    final proxyData = _map(results[0]);
-    final map = _map(proxyData['proxies']);
+    final proxyData = coreMap(results[0]);
+    final map = coreMap(proxyData['proxies']);
     final names = proxyData['all'] as List? ?? map.keys.toList();
     groups.assignAll([
       for (final name in names)
-        if (_map(map[name])['all'] is List)
+        if (coreMap(map[name])['all'] is List)
           ProxyGroup(
             name: '$name',
-            type: '${_map(map[name])['type'] ?? 'Selector'}',
-            selected: '${_map(map[name])['now'] ?? ''}',
+            type: '${coreMap(map[name])['type'] ?? 'Selector'}',
+            selected: '${coreMap(map[name])['now'] ?? ''}',
             nodes: [
-              for (final node in _map(map[name])['all'] as List)
+              for (final node in coreMap(map[name])['all'] as List)
                 ProxyNode(
                   name: '$node',
-                  type: '${_map(map[node])['type'] ?? ''}',
+                  type: '${coreMap(map[node])['type'] ?? ''}',
                   delay: delays['$node'],
                   alive: delays['$node'] == null || delays['$node']! >= 0,
                 ),
@@ -751,117 +771,13 @@ class CoreService extends GetxService
           ? data.whereType<Map>().map((e) => Map<String, dynamic>.from(e))
           : const [],
     );
-    await _poll(_epoch, forceDetails: true);
-  }
-
-  Future<void> _poll(int epoch, {bool forceDetails = false}) async {
-    if (_polling || _runtime == null) return;
-    _polling = true;
-    try {
-      final detailInterval = Duration(
-        seconds: pollIntervalSeconds < 5 ? 5 : pollIntervalSeconds,
-      );
-      final now = DateTime.now();
-      final includeDetails =
-          forceDetails ||
-          _lastDetailPollAt == null ||
-          now.difference(_lastDetailPollAt!) >= detailInterval;
-      final results = await Future.wait([
-        invoke('getTraffic', false),
-        invoke('getTotalTraffic', false),
-        if (includeDetails) invoke('getConnections'),
-        if (includeDetails) invoke('getMemoryStats'),
-      ]);
-      if (epoch != _epoch) return;
-      final traffic = _map(results[0]);
-      final total = _map(results[1]);
-      upload.value = _integer(traffic['up']);
-      download.value = _integer(traffic['down']);
-      totalUpload.value = _integer(total['up']);
-      totalDownload.value = _integer(total['down']);
-      var snapshot = <String, dynamic>{};
-      List<ClashConnection>? parsedConnections;
-      if (includeDetails) {
-        snapshot = _map(results[2]);
-        final stats = _map(results[3]);
-        final rss = _integer(stats['rss']);
-        memory.value = rss > 0
-            ? rss
-            : _integer(stats['heapInuse']) +
-                  _integer(stats['stackInuse']) +
-                  _integer(stats['runtimeOther']);
-        parsedConnections = (snapshot['connections'] as List? ?? [])
-            .whereType<Map>()
-            .take(10000)
-            .map(_connectionFromMap)
-            .toList();
-        _lastDetailPollAt = DateTime.now();
-        connections.assignAll(parsedConnections.take(5000));
-      }
-      _publishTrafficSnapshot(
-        snapshot,
-        epoch,
-        total: total,
-        parsedConnections: parsedConnections,
-      );
-    } finally {
-      _polling = false;
-    }
-  }
-
-  static ClashConnection _connectionFromMap(Map raw) {
-    final c = _map(raw), metadata = _map(c['metadata']);
-    String firstValue(String first, String fallback) {
-      final text = '${metadata[first] ?? ''}';
-      return text.isNotEmpty ? text : '${metadata[fallback] ?? ''}';
-    }
-
-    return ClashConnection(
-      id: '${c['id'] ?? ''}',
-      host: firstValue('host', 'destinationIP'),
-      network: '${metadata['network'] ?? ''}',
-      source: '${metadata['sourceIP'] ?? ''}:${metadata['sourcePort'] ?? ''}',
-      destination:
-          '${metadata['destinationIP'] ?? ''}:${metadata['destinationPort'] ?? ''}',
-      rule: '${c['rule'] ?? ''}',
-      chains: (c['chains'] as List? ?? []).whereType<String>().toList(),
-      upload: _integer(c['upload']),
-      download: _integer(c['download']),
-      startedAt: DateTime.tryParse('${c['start']}') ?? DateTime.now(),
-      process: firstValue('process', 'processPath'),
-    );
-  }
-
-  void _publishTrafficSnapshot(
-    Map<String, dynamic> snapshot,
-    int session, {
-    Map<String, dynamic>? total,
-    List<ClashConnection>? parsedConnections,
-  }) {
-    final up = snapshot['uploadTotal'] ?? total?['up'];
-    final down = snapshot['downloadTotal'] ?? total?['down'];
-    final connections =
-        parsedConnections ??
-        (snapshot.containsKey('connections')
-            ? (snapshot['connections'] as List? ?? [])
-                  .whereType<Map>()
-                  .take(10000)
-                  .map(_connectionFromMap)
-                  .toList()
-            : trafficUpdate.value?.connections ?? const []);
-    trafficUpdate.value = CoreTrafficUpdate(
-      session: session,
-      totals: up is num && down is num
-          ? TrafficAmount(_integer(up), _integer(down))
-          : null,
-      connections: connections,
-    );
+    await _poller.poll(_epoch, forceDetails: true);
   }
 
   void _handleEvent(Map<String, dynamic> event) {
     final type = event['type'];
     final rawData = event['data'];
-    final data = rawData is Map<String, dynamic> ? rawData : _map(rawData);
+    final data = rawData is Map<String, dynamic> ? rawData : coreMap(rawData);
     switch (type) {
       case 'log':
         _eventBatcher.enqueueLog(
@@ -876,14 +792,14 @@ class CoreService extends GetxService
         _eventBatcher.enqueueRequest(data);
         trafficUpdate.value = CoreTrafficUpdate(
           session: _epoch,
-          connections: [_connectionFromMap(data)],
+          connections: [parseConnection(data)],
         );
       case 'dns':
         _eventBatcher.enqueueDns(data);
       case 'delay':
         final name = data['name'];
         if (name is String) {
-          _eventBatcher.enqueueDelay(name, _integer(data['value']));
+          _eventBatcher.enqueueDelay(name, coreInteger(data['value']));
         }
       case 'loaded':
         if (running) unawaited(refreshRuntime().catchError(_recordError));
@@ -899,8 +815,8 @@ class CoreService extends GetxService
               for (final raw in rawUpdates)
                 ConnectionTrafficCounter(
                   '${raw['id'] ?? ''}',
-                  _integer(raw['upload']),
-                  _integer(raw['download']),
+                  coreInteger(raw['upload']),
+                  coreInteger(raw['download']),
                 ),
             ],
           );
@@ -946,38 +862,7 @@ class CoreService extends GetxService
     if (!['rule', 'global', 'direct'].contains(mode)) {
       throw const CoreException('mode', 'Invalid proxy mode');
     }
-    final previous = settings.fields['mode'] ?? 'rule';
-    final runtime = _runtime;
-    final applied = _appliedSnapshot;
-    final nativeApplied = running && runtime != null;
-    if (nativeApplied) {
-      _messageResult(await runtime.invoke('updateConfig', {'mode': mode}));
-    }
-    try {
-      await settings.set('mode', mode);
-    } catch (e) {
-      if (nativeApplied && identical(runtime, _runtime)) {
-        try {
-          _messageResult(
-            await runtime.invoke('updateConfig', {'mode': previous}),
-          );
-        } catch (rollback) {
-          _recordError('Mode save failed: $e; core rollback failed: $rollback');
-        }
-      }
-      rethrow;
-    }
-    if (nativeApplied &&
-        running &&
-        identical(runtime, _runtime) &&
-        applied != null &&
-        identical(_appliedSnapshot, applied)) {
-      final updated = applied.withField('mode', mode);
-      _appliedSnapshot = updated;
-      _desiredFingerprint = updated.fingerprint();
-    } else if (_lifecycle.desired) {
-      await reload();
-    }
+    await runtimeSettings.set('mode', mode);
   }
 
   @override
@@ -985,7 +870,7 @@ class CoreService extends GetxService
     final profileId = _appliedSnapshot?.profileId ?? profiles.active?.id;
     final epoch = _epoch;
     _runtimeRefreshRevision++;
-    final response = _map(
+    final response = coreMap(
       await invoke('changeProxy', {'group-name': group, 'proxy-name': name}),
     );
     _messageResult(response['message']);
@@ -1002,7 +887,7 @@ class CoreService extends GetxService
       'timeout': settings.fields['testTimeout'] ?? 5000,
     });
     if (result == null) return null;
-    final value = _integer(_map(result)['value']);
+    final value = coreInteger(coreMap(result)['value']);
     delays[name] = value;
     return value;
   }
@@ -1023,13 +908,13 @@ class CoreService extends GetxService
   @override
   Future<void> closeAll() async {
     await invoke('closeConnections');
-    await _poll(_epoch, forceDetails: true);
+    await _poller.poll(_epoch, forceDetails: true);
   }
 
   @override
   Future<void> closeConnection(String id) async {
     await invoke('closeConnection', id);
-    await _poll(_epoch, forceDetails: true);
+    await _poller.poll(_epoch, forceDetails: true);
   }
 
   Future<void> updateProvider(String name) async {
@@ -1043,6 +928,7 @@ class CoreService extends GetxService
 
   /// Watches only while a diagnostic page needs route validity information.
   /// Owners share the native watch so closing one page cannot stop another.
+  @override
   Future<void> setRouteWatching(Object owner, {required bool enabled}) async {
     if (enabled) {
       _routeWatchers.add(owner);
@@ -1052,7 +938,7 @@ class CoreService extends GetxService
     if (!running || preview) return;
     final epoch = _epoch;
     final response = await invoke('watchRoute', _routeWatchers.isNotEmpty);
-    if (epoch == _epoch && running) _updateRouteState(_map(response));
+    if (epoch == _epoch && running) _updateRouteState(coreMap(response));
   }
 
   void _updateRouteState(Map<String, dynamic> data) {
@@ -1067,6 +953,10 @@ class CoreService extends GetxService
     }
     if (epoch == previousEpoch && picks == previousPicks) return;
     routeState.assignAll(data);
+  }
+
+  Future<void> manageHelper({required bool uninstall}) async {
+    await invoke(uninstall ? 'uninstallHelper' : 'installHelper');
   }
 
   Future<dynamic> invoke(String method, [dynamic arguments]) async {
@@ -1112,12 +1002,13 @@ class CoreService extends GetxService
       WidgetsBinding.instance.removeObserver(this);
       if (_isAndroid) _tileChannel.setMethodCallHandler(null);
     }
+    _settingsTimer?.cancel();
+    _intervalWorker?.dispose();
     _settingsWorker?.dispose();
     _settingsWorker = null;
     _profileWorker?.dispose();
     _profileWorker = null;
-    _profileContentWorker?.dispose();
-    _profileContentWorker = null;
+
     await _lifecycle.close();
     _eventBatcher.dispose();
   }
@@ -1126,103 +1017,6 @@ class CoreService extends GetxService
   void onClose() {
     unawaited(disposeRuntime().catchError(_recordError));
     super.onClose();
-  }
-
-  Future<void> _checkPortsAvailable(Map<String, dynamic> fields) async {
-    final mixedPort = _integer(fields['mixedPort'] ?? 7890);
-    final allowLan = fields['allowLan'] == true;
-    final controllerEnabled = fields['controllerEnabled'] == true;
-    final controllerPort = _integer(fields['controllerPort'] ?? 19090);
-
-    if (mixedPort > 0 &&
-        !await _portInspector.isPortAvailable(
-          mixedPort,
-          allowLan: allowLan,
-          checkUdp: true,
-        )) {
-      throw await _buildPortConflict(
-        port: mixedPort,
-        settingKey: 'mixedPort',
-        allowLan: allowLan,
-        checkUdp: true,
-        exclude: controllerEnabled && controllerPort > 0
-            ? {controllerPort}
-            : const <int>{},
-      );
-    }
-
-    if (controllerEnabled &&
-        controllerPort > 0 &&
-        !await _portInspector.isPortAvailable(
-          controllerPort,
-          allowLan: false,
-          checkUdp: false,
-        )) {
-      throw await _buildPortConflict(
-        port: controllerPort,
-        settingKey: 'controllerPort',
-        allowLan: false,
-        checkUdp: false,
-        exclude: mixedPort > 0 ? {mixedPort} : const <int>{},
-      );
-    }
-  }
-
-  Future<Object> _enrichPortConflict(
-    Object failure,
-    Map<String, dynamic> fields,
-  ) async {
-    if (failure is PortConflictException) return failure;
-    if (classifyCoreError(failure) != CoreErrorCategory.portConflict) {
-      return failure;
-    }
-    final mixedPort = _integer(fields['mixedPort'] ?? 7890);
-    final controllerEnabled = fields['controllerEnabled'] == true;
-    final controllerPort = _integer(fields['controllerPort'] ?? 19090);
-    final allowLan = fields['allowLan'] == true;
-    final text = failure.toString().toLowerCase();
-    final isController =
-        controllerEnabled &&
-        (text.contains('controller') || text.contains('$controllerPort'));
-    final port = isController ? controllerPort : mixedPort;
-    final settingKey = isController ? 'controllerPort' : 'mixedPort';
-    return _buildPortConflict(
-      port: port,
-      settingKey: settingKey,
-      allowLan: !isController && allowLan,
-      checkUdp: !isController,
-      exclude: isController
-          ? {if (mixedPort > 0) mixedPort}
-          : {if (controllerEnabled && controllerPort > 0) controllerPort},
-      detail: coreErrorMessage(failure),
-    );
-  }
-
-  Future<PortConflictException> _buildPortConflict({
-    required int port,
-    required String settingKey,
-    required bool allowLan,
-    required bool checkUdp,
-    Set<int> exclude = const <int>{},
-    String? detail,
-  }) async {
-    final occupant = await _portInspector.findOccupant(port);
-    final suggested = await _portInspector.findAvailablePort(
-      port,
-      allowLan: allowLan,
-      checkUdp: checkUdp,
-      exclude: exclude,
-    );
-    return PortConflictException(
-      PortConflictInfo(
-        port: port,
-        settingKey: settingKey,
-        processName: occupant?.name,
-        processId: occupant?.pid,
-        suggestedPort: suggested,
-        detail: detail,
-      ),
-    );
   }
 
   void _recordError(Object e) {
@@ -1241,30 +1035,9 @@ class CoreService extends GetxService
     portConflict.value = null;
   }
 
-  String _profileFingerprint() {
-    final active = profiles.active;
-    return active == null
-        ? ''
-        : jsonEncode([
-            active.id,
-            active.path,
-            active.updatedAt?.toIso8601String(),
-            active.script,
-            active.sharedScriptIds,
-            active.standardRules,
-            active.matchTarget,
-          ]);
-  }
-
   static void _messageResult(dynamic result) {
     if (result is String && result.isNotEmpty) {
       throw CoreException('core_error', result);
     }
   }
-
-  static Map<String, dynamic> _map(dynamic value) =>
-      value is Map ? Map<String, dynamic>.from(value) : <String, dynamic>{};
-
-  static int _integer(dynamic value) =>
-      value is num ? value.toInt() : int.tryParse('$value') ?? 0;
 }

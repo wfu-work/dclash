@@ -216,6 +216,8 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
     private suspend fun start(request: RunRequest): StartOutcome {
         val started = try {
             startPreparationLock.withLock { runStart(request) }
+        } catch (error: ListenerFailure) {
+            return abandon(request, error)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -225,13 +227,13 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
         return if (started) StartOutcome.STARTED else abandon(request)
     }
 
-    private suspend fun abandon(request: RunRequest): StartOutcome {
+    private suspend fun abandon(request: RunRequest, failure: ListenerFailure? = null): StartOutcome {
         val dropped = arbiter.resetToStopped(request)
         reconcileStopped()
         if (!dropped) {
             return StartOutcome.SUPERSEDED
         }
-        host.notifyStopped()
+        host.notifyStopped(failure)
         return StartOutcome.FAILED
     }
 
@@ -268,8 +270,7 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
         return options.copy(stack = FALLBACK_STACK)
     }
 
-    // Flutter's startListener and the native quickSetup both open the Core's listeners before any
-    // service exists to answer for them, and Flutter may be gone before it hears of the failure.
+    // A failed start can own resources even before a runtime is published.
     private suspend fun reconcileStopped() = transitionLock.withLock {
         when {
             isRunRequested -> publish()

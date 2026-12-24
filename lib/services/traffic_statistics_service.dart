@@ -90,8 +90,8 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
       }),
     );
     _workers.add(
-      ever(core.settings.fields, (_) {
-        if (core.settings.fields['recordTraffic'] == false) {
+      ever(core.settings.observabilityState, (_) {
+        if (core.settings.observability.recordTraffic == false) {
           _lastTotals = null;
           _tracked.clear();
           _seedAfterOptOut = true;
@@ -152,7 +152,7 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
 
   void _accept(CoreTrafficUpdate update, {bool seed = false}) {
     if (_closed || core.preview) return;
-    if (core.settings.fields['recordTraffic'] == false) {
+    if (core.settings.observability.recordTraffic == false) {
       _lastTotals = null;
       _tracked.clear();
       _seedAfterOptOut = true;
@@ -298,10 +298,7 @@ class TrafficStatisticsService extends GetxService with WidgetsBindingObserver {
       DateTime(
         today.year,
         today.month,
-        today.day -
-            (core.settings.fields['historyRetentionDays'] as int? ??
-                retentionDays) +
-            1,
+        today.day - (core.settings.observability.historyRetentionDays) + 1,
       ),
     );
     final last = _key(today);

@@ -4,7 +4,7 @@ import 'package:get/get.dart';
 
 import '../../../configs/app_services_bridge.dart';
 import '../../../domains/network_diagnostics.dart';
-import '../../../services/core_service.dart';
+import '../../../services/core_ports.dart';
 import '../../widgets/app_widgets.dart';
 import 'network_diagnostics_controller.dart';
 
@@ -12,7 +12,7 @@ class UrlDiagnosticsView extends StatefulWidget {
   const UrlDiagnosticsView({super.key, this.initialUrl = '', this.core});
 
   final String initialUrl;
-  final CoreService? core;
+  final CoreDiagnosticsPort? core;
 
   @override
   State<UrlDiagnosticsView> createState() => _UrlDiagnosticsViewState();
@@ -199,7 +199,7 @@ class _UrlDiagnosticsViewState extends State<UrlDiagnosticsView> {
 
 class ServiceDiagnosticsView extends StatefulWidget {
   const ServiceDiagnosticsView({super.key, this.core});
-  final CoreService? core;
+  final CoreDiagnosticsPort? core;
 
   @override
   State<ServiceDiagnosticsView> createState() => _ServiceDiagnosticsViewState();

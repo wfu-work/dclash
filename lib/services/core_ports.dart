@@ -3,6 +3,7 @@ import 'package:get/get.dart';
 import '../domains/clash_connection.dart';
 import '../domains/core_status.dart';
 import '../domains/proxy_group.dart';
+import 'core/core_diagnostics.dart';
 import 'profile_service.dart';
 import 'settings_service.dart';
 
@@ -36,6 +37,7 @@ abstract interface class CoreLifecyclePort {
 /// Profile-facing core surface. Profile actions only need lifecycle controls,
 /// the current profile repository and settings used to render effective YAML.
 abstract interface class CoreProfilePort implements CoreLifecyclePort {
+  Future<void> reconcileProfile();
   ProfileService get profiles;
   SettingsService get settings;
 }
@@ -52,4 +54,20 @@ abstract interface class CoreProxyPort implements CoreLifecyclePort {
   Future<void> selectProxy(String group, String name);
   Future<int?> testDelay(String name);
   Future<void> testAll();
+}
+
+/// Read-only context and explicit, route-aware diagnostics. No generic invoke
+/// method or lifecycle controls are exposed to diagnostic tools.
+abstract interface class CoreDiagnosticsPort {
+  bool get running;
+  bool get preview;
+  Rx<CoreStatus> get status;
+  RxnString get error;
+  RxList<ProxyGroup> get groups;
+  RxList<Map<String, dynamic>> get providers;
+  RxMap<String, dynamic> get routeState;
+  ProfileService get profiles;
+  SettingsService get settings;
+  CoreDiagnostics get diagnostics;
+  Future<void> setRouteWatching(Object owner, {required bool enabled});
 }

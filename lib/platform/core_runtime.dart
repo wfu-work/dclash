@@ -385,20 +385,33 @@ class AndroidCoreRuntime implements CoreRuntime {
       if (call.method == 'event' && call.arguments is Uint8List) {
         await rpc.receive(call.arguments as Uint8List);
       }
-      if (call.method == 'stopped' && _wanted && call.arguments == _revision) {
+      final details = call.arguments;
+      final revision = details is Map ? details['revision'] : details;
+      if (call.method == 'stopped' && _wanted && revision == _revision) {
+        final failure = details is Map && details['code'] is String
+            ? CoreException(
+                details['code'] as String,
+                details['message']?.toString() ?? 'Android listener failed',
+              )
+            : null;
         if (_starting) {
           final abort = _startAbort;
           if (abort != null && !abort.isCompleted) {
             abort.completeError(
-              const CoreException(
-                'vpn_permission',
-                'VPN permission was denied or the Android service could not start',
-              ),
+              failure ??
+                  const CoreException(
+                    'vpn_permission',
+                    'VPN permission was denied or the Android service could not start',
+                  ),
             );
           }
           return;
         }
-        _events.add({'type': 'crash', 'data': 'Android VPN service stopped'});
+        _events.add({
+          'type': 'crash',
+          if (failure != null) 'code': failure.code,
+          'data': failure?.message ?? 'Android VPN service stopped',
+        });
       }
     });
     final error = await _service.invokeMethod<String>('init');

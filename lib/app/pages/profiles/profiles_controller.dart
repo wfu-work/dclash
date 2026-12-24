@@ -66,7 +66,7 @@ class ProfilesController extends GetxController {
           name: name.trim().isEmpty ? null : name.trim(),
         );
         if (profiles.activeId.value == imported.id && coreActive) {
-          await core.reload();
+          await core.reconcileProfile();
         }
       });
   Future<void> importFile() => _perform('import', () async {
@@ -94,7 +94,7 @@ class ProfilesController extends GetxController {
     if (uri != null && scheme != null && linkSchemes.contains(scheme)) {
       final imported = await profiles.importUrl(value);
       if (profiles.activeId.value == imported.id && coreActive) {
-        await core.reload();
+        await core.reconcileProfile();
       }
       return;
     }
@@ -104,7 +104,7 @@ class ProfilesController extends GetxController {
       content: value,
     );
     if (profiles.activeId.value == imported.id && coreActive) {
-      await core.reload();
+      await core.reconcileProfile();
     }
   });
   Future<void> save({
@@ -114,25 +114,25 @@ class ProfilesController extends GetxController {
   }) => _perform(id ?? 'import', () async {
     await profiles.saveContent(id: id, name: name, content: content);
     if (id != null && profiles.activeId.value == id && coreActive) {
-      await core.reload();
+      await core.reconcileProfile();
     }
   });
   Future<void> activate(ClashProfile profile) => _perform(profile.id, () async {
     await profiles.activate(profile.id);
-    if (coreActive) await core.reload();
+    if (coreActive) await core.reconcileProfile();
   });
   Future<void> refreshProfile(ClashProfile profile) =>
       _perform(profile.id, () async {
         await profiles.refresh(profile.id);
         if (profiles.activeId.value == profile.id && coreActive) {
-          await core.reload();
+          await core.reconcileProfile();
         }
       });
   Future<void> updateProfile(ClashProfile profile) =>
       _perform(profile.id, () async {
         await profiles.update(profile);
         if (profiles.activeId.value == profile.id && coreActive) {
-          await core.reload();
+          await core.reconcileProfile();
         }
       });
   Future<void> duplicate(ClashProfile profile) =>

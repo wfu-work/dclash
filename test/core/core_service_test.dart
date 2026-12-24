@@ -144,6 +144,32 @@ class TestRuntime implements CoreRuntime {
   }
 }
 
+class _DelayedRuntime extends TestRuntime {
+  String? blockMethod;
+  final entered = Completer<void>();
+  final unblock = Completer<void>();
+  final systemProxyUpdates = <bool>[];
+
+  Future<void> _pause(String method) async {
+    if (blockMethod != method) return;
+    blockMethod = null;
+    entered.complete();
+    await unblock.future;
+  }
+
+  @override
+  Future<dynamic> invoke(String method, [dynamic arguments]) async {
+    await _pause(method);
+    return super.invoke(method, arguments);
+  }
+
+  @override
+  Future<void> setSystemProxy(bool enabled, Map<String, dynamic> fields) async {
+    await _pause('systemProxy');
+    systemProxyUpdates.add(enabled);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory directory;
@@ -760,6 +786,68 @@ void main() {
       await failed.disposeRuntime();
     },
   );
+  for (final (key, value, method) in [
+    ('mode', 'direct', 'updateConfig'),
+    ('systemProxy', true, 'systemProxy'),
+    ('allowLan', true, 'setupConfig'),
+  ]) {
+    test('reverting $key during $method restores the actual runtime', () async {
+      final runtime = _DelayedRuntime();
+      final service = CoreService(
+        TestProfiles(),
+        settings,
+        runtimeFactory: () => runtime,
+        supportDirectory: () async => directory,
+      );
+      await service.initialize();
+      addTearDown(service.disposeRuntime);
+      await service.start();
+      runtime.calls.clear();
+      runtime.blockMethod = method;
+      final first = service.runtimeSettings.set(key, value);
+      await runtime.entered.future.timeout(const Duration(seconds: 3));
+      await settings.set(key, SettingsService.defaults[key]);
+      final latest = service.start();
+      runtime.unblock.complete();
+      await Future.wait([first, latest]);
+      expect(service.running, isTrue);
+      expect(runtime.calls, isNot(contains('stop')));
+      switch (method) {
+        case 'updateConfig':
+          expect(runtime.modeUpdates, ['direct', 'rule']);
+        case 'systemProxy':
+          expect(runtime.systemProxyUpdates, [true, false]);
+        case 'setupConfig':
+          expect(runtime.calls.where((m) => m == 'setupConfig'), hasLength(2));
+      }
+    });
+  }
+  test('a successful retry clears a prior profile apply error', () async {
+    final runtime = TestRuntime();
+    final profiles = TestProfiles();
+    final service = CoreService(
+      profiles,
+      settings,
+      runtimeFactory: () => runtime,
+      supportDirectory: () async => directory,
+    );
+    await service.initialize();
+    addTearDown(service.disposeRuntime);
+    await service.start();
+    runtime.setupMessage = 'temporarily unavailable';
+    profiles.current = profiles.current.copyWith(
+      standardRules: ['MATCH,DIRECT'],
+    );
+    await expectLater(
+      service.reconcileProfile(),
+      throwsA(isA<CoreException>()),
+    );
+    runtime.setupMessage = '';
+    await service.start();
+    await service.reconcileProfile();
+    expect(runtime.calls.where((m) => m == 'setupConfig'), hasLength(3));
+  });
+
   test('mode RPC failure leaves the persisted mode unchanged', () async {
     final runtime = TestRuntime();
     final service = CoreService(
@@ -1102,6 +1190,7 @@ void main() {
     () async {
       const serviceChannel = MethodChannel('com.cloudrift.dclash/service');
       const coreChannel = MethodChannel('com.cloudrift.dclash/core');
+      var conflict = false;
       Map<String, dynamic>? initArgs;
       Map<String, dynamic>? syncedState;
       final messenger =
@@ -1121,7 +1210,16 @@ void main() {
             final revision = call.arguments as int;
             scheduleMicrotask(() {
               final encoded = const StandardMethodCodec().encodeMethodCall(
-                MethodCall('stopped', revision),
+                MethodCall(
+                  'stopped',
+                  conflict
+                      ? {
+                          'revision': revision,
+                          'code': 'port_in_use',
+                          'message': 'mixed port busy',
+                        }
+                      : revision,
+                ),
               );
               messenger.handlePlatformMessage(
                 serviceChannel.name,
@@ -1175,6 +1273,17 @@ void main() {
         ),
       );
       expect(syncedState?['setupParams']['selected-map'], {'Proxy': 'Tokyo'});
+      conflict = true;
+      await expectLater(
+        runtime
+            .start({'tunEnabled': false})
+            .timeout(const Duration(seconds: 2)),
+        throwsA(
+          isA<CoreException>()
+              .having((e) => e.code, 'code', 'port_in_use')
+              .having((e) => e.message, 'message', 'mixed port busy'),
+        ),
+      );
       expect(crashes, isEmpty);
       await runtime.close();
     },

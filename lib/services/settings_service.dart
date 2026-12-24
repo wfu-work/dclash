@@ -10,6 +10,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../domains/resource_item.dart';
 import '../domains/settings_slices.dart';
 import '../storage/local_json_store.dart';
+import '../storage/restore_transaction.dart';
+import 'committed_state.dart';
 
 class SettingsService extends GetxService {
   SettingsService({this.memoryOnly = false, this.preferences, this.directory});
@@ -36,68 +38,21 @@ class SettingsService extends GetxService {
   final _secrets = <String, String>{};
   final _secure = const FlutterSecureStorage();
   Future<void> _writes = Future.value();
+  final _writeVersions = <String, int>{};
   String? _validatedResources;
 
-  static const _appearanceKeys = {
-    'themeMode',
-    'accent',
-    'pureBlack',
-    'motionPreference',
-    'fontFamily',
-    'locale',
-  };
+  final appearanceState = AppearanceSettings.fromMap(defaults).obs;
+  final networkState = NetworkSettings.fromMap(defaults).obs;
+  final observabilityState = ObservabilitySettings.fromMap(defaults).obs;
+  final scriptsVersion = 0.obs;
+  Map<String, dynamic> _snapshot = const {};
 
-  static const _networkKeys = {
-    'mode',
-    'mixedPort',
-    'systemProxy',
-    'tunEnabled',
-    'allowLan',
-    'ipv6',
-    'logLevel',
-    'stack',
-    'dnsOverride',
-    'tunOverride',
-    'snifferOverride',
-    'ntpOverride',
-    'addedRules',
-    'hosts',
-    'controllerEnabled',
-    'controllerPort',
-    'bypassDomains',
-    'accessControlEnabled',
-    'accessControlMode',
-    'accessControlPackages',
-    'allowBypass',
-    'unifiedDelay',
-    'tcpConcurrent',
-    'testUrl',
-    'testTimeout',
-  };
-
-  static const _observabilityKeys = {
-    'historyRetentionDays',
-    'recordTraffic',
-    'recordTimeline',
-    'recordNodeQuality',
-    'recordHealthHistory',
-    'pollIntervalSeconds',
-    'backgroundIntervalSeconds',
-    'reduceBackgroundRefresh',
-  };
-
-  /// Non-reactive snapshot of current settings for callers subscribed to a
-  /// narrower signal such as [appearanceVersion], [networkVersion], or
-  /// [observabilityVersion].
-  Map<String, dynamic> get rawFields {
-    // ignore: invalid_use_of_protected_member
-    return fields.value;
-  }
-
-  AppearanceSettings get appearance => AppearanceSettings.fromMap(rawFields);
-  NetworkSettings get network => NetworkSettings.fromMap(rawFields);
-  ObservabilitySettings get observability =>
-      ObservabilitySettings.fromMap(rawFields);
+  /// An immutable, non-reactive snapshot. RxMap.value registers the enclosing
+  /// Obx even when the caller only wants a single slice.
+  Map<String, dynamic> get rawFields => _snapshot;
+  AppearanceSettings get appearance => appearanceState.value;
+  NetworkSettings get network => networkState.value;
+  ObservabilitySettings get observability => observabilityState.value;
 
   static const defaults = <String, dynamic>{
     'mode': 'rule',
@@ -214,6 +169,7 @@ class SettingsService extends GetxService {
     SharedPreferences? legacyPrefs;
 
     if (_fileBacked) {
+      await RestoreTransaction(directory!).recover();
       _initStores();
       try {
         stored = await _coreStore!.read();
@@ -293,12 +249,11 @@ class SettingsService extends GetxService {
             (stored != null &&
                 stored.isNotEmpty &&
                 storedSchemaVersion != currentSchemaVersion))) {
-      for (final key in heavyBlobKeys) {
-        if (inlineBlobs.containsKey(key)) {
-          await _blobStores[key]!.write(validated[key] as String);
-        }
-      }
-      await _coreStore!.write(_encodeCore(validated));
+      await RestoreTransaction(directory!).commit({
+        for (final key in inlineBlobs.keys)
+          RestoreDocument.values.byName(key): validated[key] as String,
+        RestoreDocument.preferences: _encodeCore(validated),
+      });
       if (migratedFromLegacy && legacyPrefs != null) {
         try {
           await legacyPrefs.remove(storageKey);
@@ -392,7 +347,10 @@ class SettingsService extends GetxService {
     );
   });
 
-  Future<void> set(String key, dynamic value) => _enqueue(() async {
+  Future<void> set(String key, dynamic value) =>
+      _enqueue(() => _setNow(key, value));
+
+  Future<void> _setNow(String key, dynamic value) async {
     if (!defaults.containsKey(key)) {
       throw ArgumentError.value(key, 'key', 'Unknown setting');
     }
@@ -404,7 +362,22 @@ class SettingsService extends GetxService {
       }, skipValidatedResources: skipResources),
       touchedKeys: {key},
     );
-  });
+  }
+
+  /// Capture the previous value inside the same queue as restores. The undo
+  /// becomes a no-op after any later write to this key, even an equal value.
+  Future<Future<void> Function()?> setReversibly(String key, dynamic value) =>
+      _enqueue(() async {
+        final previous = rawFields[key];
+        if (rawFields.containsKey(key) && _sameSettingValue(previous, value)) {
+          return null;
+        }
+        await _setNow(key, value);
+        final version = _writeVersions[key];
+        return () => _enqueue(() async {
+          if (_writeVersions[key] == version) await _setNow(key, previous);
+        });
+      });
 
   /// Compares inside the persistence queue, including any pending restore.
   Future<bool> compareAndSetString(
@@ -416,23 +389,26 @@ class SettingsService extends GetxService {
       throw ArgumentError.value(key, 'key', 'Expected a string setting');
     }
     if (rawFields[key] != expected) return false;
-    final skipResources = key != 'resources' ? _validatedResources : null;
-    await _persist(
-      _validated({
-        ...rawFields,
-        key: value,
-      }, skipValidatedResources: skipResources),
-      touchedKeys: {key},
-    );
+    await _setNow(key, value);
     return true;
   });
 
-  Future<void> restore(Map<String, dynamic> values) => _enqueue(() async {
-    final known = Map<String, dynamic>.from(values)
-      ..removeWhere((key, _) => !defaults.containsKey(key));
-    _migrateDashboardLayout(known);
-    await _persist(_validated({...defaults, ...known}), touchedKeys: null);
-  });
+  Future<void> restore(Map<String, dynamic> values, {String? profileIndex}) =>
+      _enqueue(() async {
+        if (profileIndex != null && !_fileBacked) {
+          throw StateError(
+            'A joint profile restore requires file-backed settings.',
+          );
+        }
+        final known = Map<String, dynamic>.from(values)
+          ..removeWhere((key, _) => !defaults.containsKey(key));
+        _migrateDashboardLayout(known);
+        await _persist(
+          _validated({...defaults, ...known}),
+          touchedKeys: null,
+          profileIndex: profileIndex,
+        );
+      });
 
   Map<String, dynamic> export() => {
     for (final entry in fields.entries)
@@ -458,20 +434,29 @@ class SettingsService extends GetxService {
   Future<void> _persist(
     Map<String, dynamic> next, {
     required Set<String>? touchedKeys,
+    String? profileIndex,
   }) async {
     if (_fileBacked) {
       _initStores();
       final blobsToWrite = touchedKeys == null
           ? heavyBlobKeys
           : touchedKeys.where(heavyBlobKeys.contains);
-      for (final key in blobsToWrite) {
-        await _blobStores[key]!.write(next[key] as String);
-      }
-      final shouldWriteCore =
-          touchedKeys == null ||
-          touchedKeys.any((key) => !heavyBlobKeys.contains(key));
-      if (shouldWriteCore) {
-        await _coreStore!.write(_encodeCore(next));
+      final documents = {
+        for (final key in blobsToWrite)
+          RestoreDocument.values.byName(key): next[key] as String,
+        if (touchedKeys == null ||
+            touchedKeys.any((key) => !heavyBlobKeys.contains(key)))
+          RestoreDocument.preferences: _encodeCore(next),
+        RestoreDocument.profiles: ?profileIndex,
+      };
+      if (documents.length > 1) {
+        await RestoreTransaction(directory!).commit(documents);
+      } else if (documents.isNotEmpty) {
+        final entry = documents.entries.single;
+        final store = entry.key == RestoreDocument.preferences
+            ? _coreStore!
+            : _blobStores[entry.key.name]!;
+        await store.write(entry.value);
       }
     } else if (!memoryOnly) {
       final saved = await _preferences!.setString(
@@ -480,59 +465,39 @@ class SettingsService extends GetxService {
       );
       if (!saved) throw StateError('Could not save settings');
     }
+    for (final key in touchedKeys ?? next.keys) {
+      _writeVersions[key] = (_writeVersions[key] ?? 0) + 1;
+    }
     _validatedResources = next['resources'] as String?;
     _publishFields(next, bumpVersions: true);
   }
 
   void _publishFields(Map<String, dynamic> next, {required bool bumpVersions}) {
-    // Mutate the backing map and call refresh() once instead of assignAll(),
-    // which emits twice (clear + addAll) in GetX.
-    // ignore: invalid_use_of_protected_member
-    final current = fields.value;
-    var changed = current.length != next.length;
-    var appearanceChanged = false;
-    var networkChanged = false;
-    var observabilityChanged = false;
-    if (!changed) {
-      for (final entry in next.entries) {
-        if (!_sameSettingValue(current[entry.key], entry.value)) {
-          changed = true;
-          if (_appearanceKeys.contains(entry.key)) appearanceChanged = true;
-          if (_networkKeys.contains(entry.key)) networkChanged = true;
-          if (_observabilityKeys.contains(entry.key)) {
-            observabilityChanged = true;
-          }
-        }
-      }
-    } else {
-      for (final key in _appearanceKeys) {
-        if (!_sameSettingValue(current[key], next[key])) {
-          appearanceChanged = true;
-          break;
-        }
-      }
-      for (final key in _networkKeys) {
-        if (!_sameSettingValue(current[key], next[key])) {
-          networkChanged = true;
-          break;
-        }
-      }
-      for (final key in _observabilityKeys) {
-        if (!_sameSettingValue(current[key], next[key])) {
-          observabilityChanged = true;
-          break;
-        }
-      }
+    final old = _snapshot;
+    if (old.length == next.length &&
+        next.entries.every(
+          (entry) => _sameSettingValue(old[entry.key], entry.value),
+        )) {
+      return;
     }
-    if (!changed) return;
-    current
-      ..clear()
-      ..addAll(next);
-    fields.refresh();
-    if (bumpVersions) {
-      if (appearanceChanged) appearanceVersion.value++;
-      if (networkChanged) networkVersion.value++;
-      if (observabilityChanged) observabilityVersion.value++;
+    final look = AppearanceSettings.fromMap(next);
+    final connection = NetworkSettings.fromMap(next);
+    final history = ObservabilitySettings.fromMap(next);
+    _snapshot = Map.unmodifiable(next);
+    // Publish the complete map only once. Slice subscribers are notified
+    // exclusively when the value in their domain has changed.
+    publishCommitted(() => fields.assignAll(Map.of(next)));
+    void updateSlice<T>(Rx<T> state, T value, RxInt version) {
+      if (state.value == value) return;
+      publishCommitted(() => state.value = value);
+      if (bumpVersions) publishCommitted(() => version.value++);
+    }
+
+    updateSlice(observabilityState, history, observabilityVersion);
+    updateSlice(networkState, connection, networkVersion);
+    updateSlice(appearanceState, look, appearanceVersion);
+    if (bumpVersions && next['scripts'] != old['scripts']) {
+      publishCommitted(() => scriptsVersion.value++);
     }
   }
 

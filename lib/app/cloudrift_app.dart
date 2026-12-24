@@ -28,7 +28,6 @@ class CloudriftApp extends StatelessWidget {
       // Subscribe only to shell-level appearance/locale changes so unrelated
       // preference writes (window size, proxy selections, etc.) do not rebuild
       // the root GetMaterialApp.
-      settings.appearanceVersion.value;
       final appearance = settings.appearance;
       final motionMode = AppMotionMode.fromValue(appearance.motionPreference);
       final localeParts = appearance.locale.split('_');

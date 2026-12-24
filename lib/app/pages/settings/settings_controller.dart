@@ -16,6 +16,14 @@ class SettingsController extends GetxController {
   Future<void> set(String key, dynamic value) async {
     if (saving.value) throw StateError('loading'.tr);
     saving.value = true;
+    if (core.runtimeSettings.handles(key)) {
+      try {
+        await core.runtimeSettings.set(key, value);
+      } finally {
+        saving.value = false;
+      }
+      return;
+    }
     final previous = settings.fields[key];
     var startupChanged = false;
     final shortcuts = DesktopShortcutService.keys.contains(key)
@@ -41,7 +49,6 @@ class SettingsController extends GetxController {
         final parts = (value as String).split('_');
         await Get.updateLocale(Locale(parts[0], parts[1]));
       }
-      if (_runtimeKeys.contains(key) && core.running) await core.reload();
     } on Object catch (failure, stack) {
       final rollbackErrors = <Object>[];
       for (final rollback in <Future<void> Function()>[
@@ -77,29 +84,4 @@ class SettingsController extends GetxController {
     }
     await set(key, content);
   }
-
-  static const _runtimeKeys = {
-    'mixedPort',
-    'systemProxy',
-    'tunEnabled',
-    'allowLan',
-    'ipv6',
-    'logLevel',
-    'stack',
-    'dnsOverride',
-    'tunOverride',
-    'snifferOverride',
-    'ntpOverride',
-    'addedRules',
-    'hosts',
-    'controllerEnabled',
-    'controllerPort',
-    'bypassDomains',
-    'accessControlEnabled',
-    'accessControlMode',
-    'accessControlPackages',
-    'allowBypass',
-    'unifiedDelay',
-    'tcpConcurrent',
-  };
 }

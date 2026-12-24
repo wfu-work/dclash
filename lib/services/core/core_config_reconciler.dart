@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 enum CoreConfigChangeTier {
   /// No core-affecting setting or profile revision changed.
   none,
@@ -17,11 +15,16 @@ enum CoreConfigChangeTier {
 }
 
 class CoreConfigSnapshot {
-  const CoreConfigSnapshot({required this.fields, this.profileId});
+  const CoreConfigSnapshot({
+    required this.fields,
+    this.profileId,
+    this.profileRevision = 0,
+  });
 
   factory CoreConfigSnapshot.fromFields(
     Map<String, dynamic> fields, {
     String? profileId,
+    int profileRevision = 0,
   }) => CoreConfigSnapshot(
     fields: {
       for (final key in trackedKeys)
@@ -30,6 +33,7 @@ class CoreConfigSnapshot {
             : fields[key],
     },
     profileId: profileId,
+    profileRevision: profileRevision,
   );
 
   static const trackedKeys = <String>[
@@ -63,14 +67,18 @@ class CoreConfigSnapshot {
 
   final Map<String, dynamic> fields;
   final String? profileId;
+  final int profileRevision;
 
   CoreConfigSnapshot withField(String key, dynamic value) =>
-      CoreConfigSnapshot.fromFields({
-        ...fields,
-        key: value,
-      }, profileId: profileId);
+      CoreConfigSnapshot.fromFields(
+        {...fields, key: value},
+        profileId: profileId,
+        profileRevision: profileRevision,
+      );
 
-  String fingerprint() => jsonEncode(fields);
+  bool sameSettings(Map<String, dynamic> other) => trackedKeys.every(
+    (key) => CoreConfigReconciler._sameValue(fields[key], other[key]),
+  );
 }
 
 class CoreConfigPlan {
@@ -159,6 +167,7 @@ abstract final class CoreConfigReconciler {
     final updateMode = changedKeys.contains('mode');
     final needsHotReload =
         forceProfileApply ||
+        applied.profileRevision != desired.profileRevision ||
         changedKeys.any(
           (key) =>
               _hotReloadKeys.contains(key) || (!isAndroid && key == 'ipv6'),

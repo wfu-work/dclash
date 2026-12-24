@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../domains/route_explanation.dart';
-import '../../../services/core_service.dart';
+import '../../../services/core_ports.dart';
+import '../../../configs/app_services_bridge.dart';
 import '../../widgets/app_widgets.dart';
 import 'network_diagnostics_controller.dart';
 import 'network_diagnostics_view.dart';
@@ -10,14 +11,14 @@ import 'route_explanation_controller.dart';
 
 class RouteExplanationView extends StatefulWidget {
   const RouteExplanationView({super.key, this.core});
-  final CoreService? core;
+  final CoreDiagnosticsPort? core;
   @override
   State<RouteExplanationView> createState() => _RouteExplanationViewState();
 }
 
 class _RouteExplanationViewState extends State<RouteExplanationView> {
   late final controller = RouteExplanationController(
-    widget.core ?? Get.find<CoreService>(),
+    widget.core ?? coreFromGetX(),
   );
   late final url = TextEditingController(text: controller.defaultUrl);
   final form = GlobalKey<FormState>();

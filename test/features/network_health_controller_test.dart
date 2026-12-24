@@ -151,7 +151,7 @@ void main() {
   );
 
   test('compares observed system proxy with requested local port', () async {
-    core.settings.fields['systemProxy'] = true;
+    await core.settings.set('systemProxy', true);
     host.proxy = () async => const SystemProxySnapshot(
       http: SystemProxyEndpoint(enabled: true, host: '127.0.0.1', port: 9999),
       https: SystemProxyEndpoint(enabled: false),
@@ -174,7 +174,7 @@ void main() {
   test(
     'TUN setting and unsupported OS inspection never prove capture',
     () async {
-      core.settings.fields['tunEnabled'] = true;
+      await core.settings.set('tunEnabled', true);
       host.proxy = () async => null;
       await controller.run('https://example.com');
       expect(
@@ -235,7 +235,7 @@ void main() {
     'stopped core with a requested but disabled proxy reports actual state',
     () async {
       core.status.value = CoreStatus.stopped;
-      core.settings.fields['systemProxy'] = true;
+      await core.settings.set('systemProxy', true);
       host.proxy = () async => const SystemProxySnapshot(
         http: SystemProxyEndpoint(enabled: false),
         https: SystemProxyEndpoint(enabled: false),
@@ -322,7 +322,7 @@ void main() {
       core.respond = (_, args) => pending.future;
       final first = controller.run('https://old.example.com');
       await flush();
-      core.settings.fields['mixedPort'] = 8888;
+      await core.settings.set('mixedPort', 8888);
       expect(controller.results, isEmpty);
       core.respond = (_, args) async => core.probe(args);
       await controller.run('https://new.example.com');
@@ -339,7 +339,7 @@ void main() {
         controller.results[HealthCheck.listener]?.details,
         '127.0.0.1:8888',
       );
-      core.settings.fields['themeMode'] = 'dark';
+      await core.settings.set('themeMode', 'dark');
       expect(controller.results, hasLength(6));
     },
   );

@@ -46,6 +46,9 @@ func handleGetIsInit() bool {
 func handleStartListener() (bool, error) {
 	configMu.Lock()
 	defer configMu.Unlock()
+	if currentConfig == nil || currentConfig.General == nil {
+		return false, errConfigNotApplied
+	}
 	isRunning.Store(true)
 	if err := updateListeners(currentConfig); err != nil {
 		isRunning.Store(false)

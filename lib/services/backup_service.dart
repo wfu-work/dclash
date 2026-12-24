@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 
 import '../storage/atomic_file.dart';
 import '../utils/bounded_http.dart';
@@ -66,7 +67,6 @@ class BackupService {
       throw const FormatException('This is not a supported dclash backup.');
     }
     final snapshot = Map<String, dynamic>.from(payload['profiles'] as Map);
-    await compute(ProfileService.validateSnapshot, snapshot);
     final fields = Map<String, dynamic>.from(payload['settings'] as Map);
     // Use exactly the same settings validator as normal persistence, without
     // writing platform preferences or keychain entries during validation.
@@ -74,34 +74,32 @@ class BackupService {
     await validator.initialize();
     await validator.restore(fields);
     final validatedSettings = validator.export();
+    final root = settings.directory;
+    if (!settings.memoryOnly &&
+        root != null &&
+        p.equals(profiles.directory.absolute.path, root.absolute.path)) {
+      // Stage profile content first. Both mutation queues remain held until
+      // the journal commits preferences, blobs and the new index together.
+      await profiles.restoreSnapshot(
+        snapshot,
+        commitIndex: (index) =>
+            settings.restore(validatedSettings, profileIndex: index),
+      );
+      return;
+    }
+    // Preview, legacy preferences and separate roots have no shared journal.
+    // Check the profiles before writing any settings on this fallback path.
+    await compute(ProfileService.validateSnapshot, snapshot);
     final oldSettings = settings.export();
-    final oldProfiles = await profiles.exportSnapshot();
-    var settingsApplied = false;
-    var profilesApplied = false;
+    await settings.restore(validatedSettings);
     try {
-      await settings.restore(validatedSettings);
-      settingsApplied = true;
       await profiles.restoreSnapshot(snapshot);
-      profilesApplied = true;
     } catch (error) {
-      Object? rollbackError;
-      if (profilesApplied) {
-        try {
-          await profiles.restoreSnapshot(oldProfiles);
-        } catch (e) {
-          rollbackError = e;
-        }
-      }
-      if (settingsApplied) {
-        try {
-          await settings.restore(oldSettings);
-        } catch (e) {
-          rollbackError = e;
-        }
-      }
-      if (rollbackError != null) {
+      try {
+        await settings.restore(oldSettings);
+      } catch (rollback) {
         throw StateError(
-          'Restore failed: $error. Restoring previous data also failed: $rollbackError',
+          'Restore failed: $error. Restoring previous data also failed: $rollback',
         );
       }
       rethrow;

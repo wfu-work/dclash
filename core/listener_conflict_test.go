@@ -9,6 +9,21 @@ import (
 	"github.com/metacubex/mihomo/listener"
 )
 
+func TestStartListenerRequiresAnAppliedConfiguration(t *testing.T) {
+	configMu.Lock()
+	previous := currentConfig
+	currentConfig = nil
+	configMu.Unlock()
+	t.Cleanup(func() {
+		configMu.Lock()
+		currentConfig = previous
+		configMu.Unlock()
+	})
+	if started, err := handleStartListener(); started || err != errConfigNotApplied {
+		t.Fatalf("start without a config = (%v, %v)", started, err)
+	}
+}
+
 func TestStartListenerFailsWhenMixedPortIsOccupied(t *testing.T) {
 	occupant, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

@@ -1,13 +1,13 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:get/get.dart';
 
 import '../../../domains/network_health.dart';
 import '../../../domains/network_health_report.dart';
 import '../../../platform/network_health_host.dart';
-import '../../../services/core_service.dart';
+import '../../../services/core_ports.dart';
 import '../../../services/health_history_service.dart';
 import 'network_diagnostics_controller.dart';
 
@@ -20,7 +20,7 @@ class NetworkHealthController extends GetxController {
   }) : host = host ?? IoNetworkHealthHost(),
        network = NetworkDiagnosticsController(core);
 
-  final CoreService core;
+  final CoreDiagnosticsPort core;
   final NetworkHealthHost host;
   final Duration hostTimeout;
   final NetworkDiagnosticsController network;
@@ -35,10 +35,10 @@ class NetworkHealthController extends GetxController {
   String testedUrl = '';
   int _generation = 0;
   bool _disposed = false;
-  String _settings = '';
+  late List<Object> _settings;
 
   String get defaultUrl {
-    final value = '${core.settings.fields['testUrl'] ?? ''}';
+    final value = core.settings.network.testUrl;
     return NetworkDiagnosticsController.parseUrl(value) != null
         ? value
         : 'https://www.gstatic.com/generate_204';
@@ -88,30 +88,30 @@ class NetworkHealthController extends GetxController {
     _workers.add(ever(network.contextRevision, (_) => _invalidate()));
     _workers.add(ever(network.urlResults, (_) => _acceptUrls()));
     _workers.add(
-      ever(core.settings.fields, (_) {
+      ever(core.settings.networkState, (_) {
         final next = _settingsFingerprint();
-        if (next == _settings) return;
+        if (listEquals(next, _settings)) return;
         _settings = next;
         network.invalidateContext();
       }),
     );
   }
 
-  String _settingsFingerprint() => jsonEncode([
-    for (final key in const [
-      'mixedPort',
-      'systemProxy',
-      'tunEnabled',
-      'ipv6',
-      'dnsOverride',
-      'tunOverride',
-      'bypassDomains',
-      'stack',
-      'testUrl',
-      'testTimeout',
-    ])
-      core.settings.fields[key],
-  ]);
+  List<Object> _settingsFingerprint() {
+    final settings = core.settings.network;
+    return [
+      settings.mixedPort,
+      settings.systemProxy,
+      settings.tunEnabled,
+      settings.ipv6,
+      settings.dnsOverride,
+      settings.tunOverride,
+      settings.stack,
+      settings.testUrl,
+      settings.testTimeout,
+      ...settings.bypassDomains,
+    ];
+  }
 
   void _invalidate() {
     if (running.value || results.isNotEmpty) {
@@ -169,7 +169,7 @@ class NetworkHealthController extends GetxController {
                 ? HealthAction.profiles
                 : HealthAction.overview,
           );
-    final port = core.settings.fields['mixedPort'] as int? ?? 7890;
+    final port = core.settings.network.mixedPort;
     // Start route observation before host checks; a config or pick change
     // invalidates the entire run, including DNS / OS reads still in flight.
     await Future.wait([
@@ -238,8 +238,8 @@ class NetworkHealthController extends GetxController {
   }
 
   Future<void> _systemProxy(int generation, int port) async {
-    final tun = core.settings.fields['tunEnabled'] == true;
-    final requested = core.settings.fields['systemProxy'] == true;
+    final tun = core.settings.network.tunEnabled;
+    final requested = core.settings.network.systemProxy;
     HealthResult result;
     try {
       final snapshot = await host.systemProxy().timeout(hostTimeout);
@@ -358,7 +358,7 @@ class NetworkHealthController extends GetxController {
       }
       return;
     }
-    final timeout = core.settings.fields['testTimeout'] as int? ?? 5000;
+    final timeout = core.settings.network.testTimeout;
     network.timeout.value = timeout.clamp(1000, 30000);
     await network.diagnoseUrl(url);
     if (!_current(generation)) return;

@@ -61,15 +61,11 @@ class NodeQualityService extends GetxService {
       _restore(await _store!.read());
     }
     _prune();
-    _lastRetentionDays =
-        core.settings.fields['historyRetentionDays'] as int? ??
-        retention.inDays;
+    _lastRetentionDays = core.settings.observability.historyRetentionDays;
     _observedDelays.addAll(core.delays);
     _worker = ever(core.delays, _recordDelays);
-    _settingsWorker = ever(core.settings.fields, (_) {
-      final days =
-          core.settings.fields['historyRetentionDays'] as int? ??
-          retention.inDays;
+    _settingsWorker = ever(core.settings.observabilityState, (_) {
+      final days = core.settings.observability.historyRetentionDays;
       if (days == _lastRetentionDays) return;
       _lastRetentionDays = days;
       if (_prune()) {
@@ -87,7 +83,7 @@ class NodeQualityService extends GetxService {
       final previous = _observedDelays[entry.key];
       _observedDelays[entry.key] = entry.value;
       if (previous == entry.value ||
-          core.settings.fields['recordNodeQuality'] == false) {
+          core.settings.observability.recordNodeQuality == false) {
         continue;
       }
       changed = true;
@@ -170,9 +166,7 @@ class NodeQualityService extends GetxService {
   bool _prune() {
     var removed = false;
     final cutoff = _clock().toUtc().subtract(
-      Duration(
-        days: core.settings.fields['historyRetentionDays'] as int? ?? 30,
-      ),
+      Duration(days: core.settings.observability.historyRetentionDays),
     );
     _samples.removeWhere((_, values) {
       final before = values.length;

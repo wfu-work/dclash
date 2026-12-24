@@ -2,6 +2,7 @@ package com.cloudrift.dclash.plugins
 
 import android.content.Context
 import android.os.Build
+import com.cloudrift.dclash.ListenerFailure
 import com.cloudrift.dclash.ServiceController
 import com.cloudrift.dclash.ServiceState
 import com.cloudrift.dclash.common.Components
@@ -132,10 +133,13 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     }
 
     // Read on the platform thread, where start and stop arrive: revision and intent are one instant.
-    fun notifyStopped() {
+    internal fun notifyStopped(failure: ListenerFailure?) {
         scope.launch(Dispatchers.Main) {
             if (!ServiceState.isRunRequested) {
-                channel.invokeMethod("stopped", commandRevision)
+                val payload = failure?.let {
+                    mapOf("revision" to commandRevision, "code" to it.code, "message" to it.message)
+                } ?: commandRevision
+                channel.invokeMethod("stopped", payload)
             }
         }
     }

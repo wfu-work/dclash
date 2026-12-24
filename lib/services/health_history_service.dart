@@ -41,7 +41,7 @@ class HealthHistoryService extends GetxService {
 
   List<HealthReportEntry> _retained(Iterable<HealthReportEntry> values) {
     final cutoff = DateTime.now().subtract(
-      Duration(days: settings?.fields['historyRetentionDays'] as int? ?? 30),
+      Duration(days: settings?.observability.historyRetentionDays ?? 30),
     );
     return values
         .where((e) => settings == null || !e.checkedAt.isBefore(cutoff))
@@ -51,10 +51,9 @@ class HealthHistoryService extends GetxService {
 
   Future<void> initialize() async {
     if (settings != null) {
-      _lastRetentionDays =
-          settings!.fields['historyRetentionDays'] as int? ?? 30;
-      _settingsWorker = ever(settings!.fields, (_) {
-        final days = settings!.fields['historyRetentionDays'] as int? ?? 30;
+      _lastRetentionDays = settings!.observability.historyRetentionDays;
+      _settingsWorker = ever(settings!.observabilityState, (_) {
+        final days = settings!.observability.historyRetentionDays;
         if (days == _lastRetentionDays) return;
         _lastRetentionDays = days;
         final retained = _retained(entries);
@@ -98,7 +97,7 @@ class HealthHistoryService extends GetxService {
   }
 
   Future<void> add(HealthReportEntry entry) => _enqueue(() async {
-    if (settings?.fields['recordHealthHistory'] == false) return;
+    if (settings?.observability.recordHealthHistory == false) return;
     final next = [
       entry,
       ...entries.where((existing) => existing.id != entry.id),

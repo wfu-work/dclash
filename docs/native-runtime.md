@@ -29,8 +29,8 @@ directory. It leaves the user's Cargo configuration unchanged:
 dart tool/build_macos.dart --isolated-cargo-home=.dart_tool/cargo-home --debug --dart-define=DC_PREVIEW=true
 ```
 
-This wrapper temporarily passes `cargo_home` and `cargo_isolated` through
-`hooks.user_defines.rust_api`, then restores the pubspec. Native hooks strip
+The wrapper passes `cargo_home` and `cargo_isolated` through a temporary
+`.dart_tool/dclash_hook_overrides.json` file protected by a lock. Native hooks strip
 arbitrary environment variables, including `CARGO_HOME`; setting it only on the
 Flutter command does not configure the hook. Run this wrapper serially with
 other Flutter commands, including `tool/test.dart`. The selected Cargo home may
@@ -92,10 +92,9 @@ dart analyze lib/platform lib/services/core_service.dart test/core
 ```
 
 `tool/build_core.dart` is a direct Dart entry point so it can build the sidecar
-before Flutter evaluates native hooks. `tool/test.dart` temporarily disables
-the setup and Rust asset builds for unit/widget tests, then restores the
-pubspec. Run it directly with `dart`, and do not run it concurrently with a
-Flutter build in this checkout.
+before Flutter evaluates native hooks. `tool/test.dart` uses the same temporary
+hook overrides to disable setup and Rust asset builds for unit and widget tests.
+Run the test wrapper and Flutter builds serially in each checkout.
 
 The Android native modules can be checked separately from the Flutter bundle:
 
@@ -113,6 +112,23 @@ bundle/native-assets build, is:
 ```sh
 cd android
 ./gradlew :app:compileDebugKotlin :app:compileDebugJavaWithJavac :app:processDebugResources -x :app:compileFlutterBuildDebug -Ptarget-platform=android-arm64 --console=plain
+```
+
+### Android listener startup
+
+Both saved-state and Flutter starts wait for permission and service binding
+before calling Go's `startListener`. A boolean `result: true` allows Kotlin to
+publish a start timestamp. An error or invalid response triggers cleanup. For
+a listener error the `stopped` notification includes the command revision, code
+and message. Dart ignores stale revisions and accepts legacy integer events.
+
+The host tests cover permission denial, interrupted starts, malformed replies,
+and a simulated port conflict followed by retry in proxy and TUN modes. The Go
+test binds a local loopback port to exercise a real listener conflict.
+
+```sh
+(cd core && CGO_ENABLED=0 go test -run TestStartListener .)
+gradle -p android :app:testDebugUnitTest -Ptarget-platform=android-arm64 -x :app:compileFlutterBuildDebug --console=plain
 ```
 
 For an explicitly authorized sidecar smoke check on macOS:

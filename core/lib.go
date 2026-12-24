@@ -271,9 +271,9 @@ func StartTun(callbacks TunCallbacks, fd int, stack, address, dns, options strin
 	if !started {
 		return false
 	}
-	if !isRunning.Load() {
-		handleStartListener()
-	} else {
+	// ServiceController starts and checks the listener after the service
+	// owns its TUN descriptor.
+	if isRunning.Load() {
 		handleResetConnections()
 	}
 	return true
@@ -298,7 +298,8 @@ func QuickSetup(initParamsString, setupParamsString string, answer func(string))
 			answer(err.Error())
 			return
 		}
-		isRunning.Store(true)
+		// The Android host checks permissions and binds the service before
+		// calling StartListener, including starts from saved preferences.
 		if err := handleSetupConfig(setupParams); err != nil {
 			answer(err.Error())
 			return
@@ -360,13 +361,10 @@ func StopTun() {
 	}
 }
 
-func StartListener() {
-	defer recoverExport("startListener")
-	if !isRunning.Load() {
-		if _, err := handleStartListener(); err != nil {
-			logError("startListener failed: %v", err)
-		}
-	}
+// StartListener returns the same response envelope as the desktop RPC.
+// The Android host must validate it before publishing a running session.
+func StartListener() string {
+	return string(handleMethodCall(&MethodCall{Method: startListenerMethod}))
 }
 
 func StopListener() {

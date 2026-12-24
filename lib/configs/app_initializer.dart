@@ -79,21 +79,32 @@ abstract final class AppInitializer {
         settings: settings,
         directory: storageDirectory,
       );
-      await healthHistory.initialize();
-      Get.put(healthHistory, permanent: true);
       final trafficStatistics = TrafficStatisticsService(
         core,
         memoryOnly: preview,
         directory: storageDirectory,
       );
-      await trafficStatistics.initialize();
-      Get.put(trafficStatistics, permanent: true);
       final nodeQuality = NodeQualityService(
         core,
         memoryOnly: preview,
         directory: storageDirectory,
       );
-      await nodeQuality.initialize();
+      // These stores are independent. Wait for every read before starting
+      // the timeline, which subscribes to their restored baselines.
+      try {
+        await Future.wait([
+          healthHistory.initialize(),
+          trafficStatistics.initialize(),
+          nodeQuality.initialize(),
+        ]);
+      } catch (_) {
+        nodeQuality.onClose();
+        trafficStatistics.onClose();
+        healthHistory.onClose();
+        rethrow;
+      }
+      Get.put(healthHistory, permanent: true);
+      Get.put(trafficStatistics, permanent: true);
       Get.put(nodeQuality, permanent: true);
       final timeline = NetworkTimelineService(
         core,
