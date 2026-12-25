@@ -80,6 +80,13 @@ android {
     }
 }
 
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        // Compress native libraries in standalone APKs and let Android extract them on install.
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
+    }
+}
+
 tasks.configureEach {
     val isReleasePackageTask = name == "assembleRelease" ||
         name == "bundleRelease" ||
