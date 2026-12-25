@@ -1,4 +1,4 @@
-# Cloudrift FlClash GetX Migration Implementation Plan
+# dclash FlClash GetX Migration Implementation Plan
 
 **Goal:** Implement a real cross-platform Flutter GetX proxy client matching FlClash feature surfaces, structured after Termax.
 **Architecture:** View/controller/binding presentation, permanent GetX services, repository persistence, domain models, native platform adapters. Reuse attributed Go/native modules without adopting Riverpod.

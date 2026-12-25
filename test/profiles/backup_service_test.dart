@@ -14,7 +14,7 @@ void main() {
   late SettingsService settings;
   late BackupService backups;
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp('cloudrift_backup_test_');
+    directory = await Directory.systemTemp.createTemp('dclash_backup_test_');
     profiles = ProfileService(directory: directory);
     await profiles.initialize();
     settings = SettingsService(memoryOnly: true);

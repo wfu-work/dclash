@@ -34,9 +34,6 @@ class _AboutViewState extends State<AboutView> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final brand = 'brandName'.tr == 'appName'.tr
-        ? 'appName'.tr
-        : '${'brandName'.tr} · ${'appName'.tr}';
     final page = AppPage(
       title: 'about'.tr,
       maxContentWidth: 820,
@@ -70,7 +67,7 @@ class _AboutViewState extends State<AboutView> {
                     const AppLogo(size: 88),
                     const SizedBox(height: 18),
                     Text(
-                      brand,
+                      'appName'.tr,
                       textAlign: TextAlign.center,
                       style: theme.textTheme.displaySmall,
                     ),

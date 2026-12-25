@@ -43,8 +43,8 @@ VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "ProductVersion" "${DISPLAY_VERSION}"
 VIAddVersionKey "FileDescription" "${APP_NAME} Windows desktop client"
 VIAddVersionKey "FileVersion" "${DISPLAY_VERSION}"
-VIAddVersionKey "CompanyName" "Cloudrift"
-VIAddVersionKey "LegalCopyright" "Copyright (C) Cloudrift"
+VIAddVersionKey "CompanyName" "${APP_NAME}"
+VIAddVersionKey "LegalCopyright" "Copyright (C) ${APP_NAME}"
 
 !define MUI_ABORTWARNING
 !define MUI_ICON "${INSTALLER_ICON}"
@@ -80,7 +80,7 @@ Section "${APP_NAME}" SecApplication
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}" "DisplayVersion" "${DISPLAY_VERSION}"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}" "Publisher" "Cloudrift"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}" "Publisher" "${APP_NAME}"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}" "DisplayIcon" "$INSTDIR\${APP_EXE}"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

@@ -2,10 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:get/get.dart';
 
-import '../configs/localization/app_translations.dart';
-import '../configs/theme/app_theme.dart';
+import '../configs/app_identity.dart';
 import '../configs/app_services.dart';
 import '../configs/app_services_bridge.dart';
+import '../configs/localization/app_translations.dart';
+import '../configs/theme/app_theme.dart';
 import '../services/app_feedback.dart';
 import 'routes/app_pages.dart';
 import 'routes/app_routes.dart';
@@ -13,8 +14,8 @@ import 'widgets/app_system_ui.dart';
 import 'widgets/app_widgets.dart';
 import 'widgets/app_window_frame.dart';
 
-class CloudriftApp extends StatelessWidget {
-  const CloudriftApp({super.key, this.services});
+class DClashApp extends StatelessWidget {
+  const DClashApp({super.key, this.services});
 
   /// Optional only for legacy tests and embedded callers. The production
   /// entry point always supplies the composition-root dependencies.
@@ -35,7 +36,7 @@ class CloudriftApp extends StatelessWidget {
           ? Locale(localeParts[0], localeParts[1])
           : const Locale('zh', 'CN');
       return GetMaterialApp(
-        title: 'dclash',
+        title: appDisplayName,
         debugShowCheckedModeBanner: false,
         theme: AppTheme.resolve(
           Brightness.light,

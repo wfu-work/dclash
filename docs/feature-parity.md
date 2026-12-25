@@ -1,12 +1,12 @@
 # FlClash feature parity inventory
 
-This inventory compares the checked-in FlClash reference (`../FlClash`, version `0.9.1+2026101702`) with the current Cloudrift implementation. It records source coverage, not a claim that every native operation has been exercised. Real VPN starts and host networking changes are excluded from development verification. Full feature and interface parity has **not** been reached.
+This inventory compares the checked-in FlClash reference (`../FlClash`, version `0.9.1+2026101702`) with the current dclash implementation. It records source coverage, not a claim that every native operation has been exercised. Real VPN starts and host networking changes are excluded from development verification. Full feature and interface parity has **not** been reached.
 
 “Implemented” means a reachable UI calls the corresponding service or changes the actual stored configuration. “Partial” means the main flow exists with missing controls or reduced behavior. “Missing” means no equivalent user-facing surface exists. The retained Go core can support capabilities that the Flutter application does not yet expose.
 
 ## Application and dashboard
 
-| FlClash surface | Cloudrift source | Status and remaining work |
+| FlClash surface | dclash source | Status and remaining work |
 | --- | --- | --- |
 | Desktop sidebar/mobile navigation (`views/navigation.dart`) | `app/pages/workspace` | Implemented: adaptive navigation, retained visited pages, keyboard page shortcuts. Navigation item customization is missing. |
 | Core start/stop/status (`dashboard/widgets/core_status_button.dart`) | `dashboard/widgets/status_card.dart`, `services/core_service.dart` | Implemented in source with explicit start, lifecycle state and errors. Real VPN/device acceptance remains unverified. |
@@ -19,7 +19,7 @@ This inventory compares the checked-in FlClash reference (`../FlClash`, version 
 
 ## Proxies and profiles
 
-| FlClash surface | Cloudrift source | Status and remaining work |
+| FlClash surface | dclash source | Status and remaining work |
 | --- | --- | --- |
 | Proxy groups, selection, search | `app/pages/proxies` | Implemented: selector groups call `selectProxy`; non-selector groups remain read-only. |
 | List/card style, sort, hide timeout nodes | `ProxiesController`, `ProxyNodeTile` | Implemented: persisted list/grid, original/name/delay order, hide unavailable, individual/all latency tests. Upstream density/card size/icon styles and extra group navigation layouts remain missing. |
@@ -35,7 +35,7 @@ This inventory compares the checked-in FlClash reference (`../FlClash`, version 
 
 ## Connections, request history, DNS and logs
 
-| FlClash surface | Cloudrift source | Status and remaining work |
+| FlClash surface | dclash source | Status and remaining work |
 | --- | --- | --- |
 | Active connections/details/close one or all | `app/pages/connections` | Implemented: metadata/process/route search, totals sorting, close commands and copyable details. Upstream speed ranking and configurable table columns are missing. |
 | Request history (`views/connection/requests.dart`) | `FeedView(dns: false)` | Partial: live bounded history, search, pause/resume, clear and full JSON details/copy. Upstream tracker columns, per-request traffic updates and keyword filter tooling need parity work. |
@@ -44,7 +44,7 @@ This inventory compares the checked-in FlClash reference (`../FlClash`, version 
 
 ## Configuration, resources and tools
 
-| FlClash surface | Cloudrift source | Status and remaining work |
+| FlClash surface | dclash source | Status and remaining work |
 | --- | --- | --- |
 | General ports/log level/test URL/start on launch | `settings/settings_view.dart` | Implemented for mixed port, log level, test URL/timeout, connect on launch, desktop launch at login and tray close preference. Separate inbound port/authentication controls and silent launch remain missing. |
 | DNS/TUN/sniffer/NTP editors (`views/config/{dns,tun,sniffer,ntp}.dart`) | `StructuredConfigEditorView`, `config_editor` | Partial: common toggle/text/list/choice controls and complete YAML modes are reachable. Form edits preserve unknown fields; recursive overrides preserve sibling fields from the profile. Resetting a field inherits its profile value. Full upstream field coverage and presets remain missing. |
@@ -57,7 +57,7 @@ This inventory compares the checked-in FlClash reference (`../FlClash`, version 
 | User-agent presets (`config/user_agents.dart`) | Raw profile YAML only | Missing as managed UI. |
 | On-demand/network policy (`config/on_demand.dart`) | No equivalent | Missing. |
 | Geo resource updates | `ProvidersView` geo actions | Partial: mmdb/geoip/geosite/asn update calls exist. Source URLs, loading policy and resource inspection UI differ. |
-| Backup/WebDAV (`backup_and_restore.dart`) | `BackupView`, `BackupService` | Implemented basic validated ZIP export/import and WebDAV upload/download. Upstream restore strategy/selection and remote file management are missing; formats are Cloudrift-specific. |
+| Backup/WebDAV (`backup_and_restore.dart`) | `BackupView`, `BackupService` | Implemented basic validated ZIP export/import and WebDAV upload/download. Upstream restore strategy/selection and remote file management are missing; formats are dclash-specific. |
 | Appearance/font (`theme.dart`, `font_family.dart`) | `AppearanceView` | Partial: system/light/dark, pure black, accent presets, system/JetBrains Mono font choice and Chinese/English are implemented. Custom colors, additional fonts, text scale, navigation style, animation/glass/blur preferences and other locales are missing. |
 | Desktop hotkeys (`hotkey.dart`) | Fixed navigation shortcuts | Partial: page shortcuts exist. Configurable global hotkey manager and start/stop/mode hotkeys are missing. |
 | Tray/window/launch integration | `DesktopIntegrationService`, `DesktopStartup` | Partial: tray actions, show/close/minimize, teardown and launch-at-login controls exist in source. Silent launch is missing; native validation remains required. |

@@ -26,7 +26,7 @@ macOS 检查了浅色仪表盘、代理页、设置与外观页，以及深色�
 
 Android 使用本次启动的只读 Pixel 6 模拟器（API 36、ARM64、1080×2400、420dpi），安装预览 APK，检查仪表盘 → 工具 → 外观 → 深色 → 仪表盘。点击坐标从 UI 自动化树的控件边界计算。浅色系统栏显示深色图标；深色系统栏显示浅色图标。状态栏和手势导航背景与页面衔接，系统时间、电量和导航仍可见，底部导航避让手势区。应用进程日志未发现 Flutter 异常、RenderFlex 溢出或致命崩溃。
 
-截图中的“界面预览”提示属于预览模式；Android 右侧悬浮图标属于模拟器已有的工具覆盖层。
+下方截图已在统一应用名称后更新。它们由 Flutter 组件测试以桌面和 Android 布局渲染，使用预览数据，不包含系统窗口、状态栏及模拟器浮层。上面的原生验收记录对应当时的构建。
 
 | 截图 | 文件 |
 | --- | --- |
@@ -53,7 +53,6 @@ dart tool/build.dart apk --isolated-cargo-home=.dart_tool/cargo-home --debug --n
 
 - 普通 Android APK：`build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk`，包名 `com.cloudrift.dclash`。
 - 普通 APK SHA-256：`2ac0df10b6184f59b43c3c2958de24584bccc78a4e08b7f60e989243379c91a9`。
-- Android 预览 APK：`build/verification/cloudrift-ui-preview-arm64.apk`。
 - macOS 预览：`build/macos/Build/Products/Debug/dclash.app`。
 
 本轮验收覆盖界面与构建；真实 VPN 流量、授权流程及其他平台验收沿用 [既有验证记录](verification.md) 中的待办，不作为本轮通过项。

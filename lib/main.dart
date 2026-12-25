@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
-import 'app/cloudrift_app.dart';
+import 'app/dclash_app.dart';
 import 'app/widgets/app_icon.dart';
 import 'app/widgets/app_message.dart';
 import 'app/widgets/app_system_ui.dart';
@@ -18,7 +18,7 @@ Future<void> main() async {
     final services = await AppInitializer.init(
       preview: const bool.fromEnvironment('DC_PREVIEW'),
     );
-    runApp(CloudriftApp(services: services));
+    runApp(DClashApp(services: services));
     final core = services.core;
     if (shouldConnectOnLaunch(
       preview: const bool.fromEnvironment('DC_PREVIEW'),

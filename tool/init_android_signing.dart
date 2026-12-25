@@ -8,7 +8,7 @@ import 'dart:math';
 Future<void> main(List<String> arguments) async {
   var alias = 'dclash';
   var storePath = 'keystore/release.jks';
-  var dname = 'CN=dclash, OU=Mobile, O=Cloudrift, L=Shanghai, S=Shanghai, C=CN';
+  var dname = 'CN=dclash, OU=Mobile, O=dclash, L=Shanghai, S=Shanghai, C=CN';
   var validityDays = 10000;
   String? storePassword;
   String? keyPassword;

@@ -45,7 +45,7 @@ dart tool/build.dart apk --isolated-cargo-home=.dart_tool/cargo-home --debug --n
 
 - macOS 产物：`build/macos/Build/Products/Debug/dclash.app`；构建日志：`build/verification/macos-preview-final.log`。
 - Android 最终分包：`build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk`；最终日志：`build/verification/android-arm64-debug-apk-final.log`。
-- Android SHA-256：`065313846a2e06b316909d2945138a3f8d1b51d8240fc5a63a517bc6cc45cca9`；包名 `com.cloudrift.dclash`，名称 `云渡 Cloudrift`。
+- Android SHA-256：`065313846a2e06b316909d2945138a3f8d1b51d8240fc5a63a517bc6cc45cca9`；包名 `com.cloudrift.dclash`。
 
 macOS 增量构建中，Flutter 更新并重新签名了内嵌框架，而 Xcode 没有更新应用外层签名。构建包装脚本已增加收尾校验：只对所有内嵌代码各自校验通过的 ad hoc Debug 应用重封外层签名，并确认标识、entitlements 和签名元数据保持一致。其他配置或签名错误会直接使构建失败。
 
@@ -63,4 +63,4 @@ dart tool/test.dart --no-pub --dart-define=DC_NATIVE_SCRIPT_SMOKE=true test/nati
 
 Android APK 未安装或运行，应用枚举权限、VPN 授权及真实流量需在目标设备验证。Windows / Linux 尚未在对应宿主构建或运行；iOS 未实现。系统代理恢复、TUN 路由、管理员授权、辅助服务安装、开机启动和原生文件选择器仍需平台验收。
 
-Windows 代理实现现在会分别保存默认连接和 RAS 连接的 WinINet flags、代理服务器、绕过列表、PAC 与自动发现设置，并在正常停止、会话结束和启动时按目标端口恢复或清理；Linux 仍沿用命令行代理的直接停止逻辑。Windows / Linux 仍未在宿主机完成真实启动和网络接管验收。FlClash 备份格式的直接互通未验证；当前备份采用 Cloudrift 自身格式。完整功能差异和后续补齐项以 [功能对照](feature-parity.md) 为准。
+Windows 代理实现现在会分别保存默认连接和 RAS 连接的 WinINet flags、代理服务器、绕过列表、PAC 与自动发现设置，并在正常停止、会话结束和启动时按目标端口恢复或清理；Linux 仍沿用命令行代理的直接停止逻辑。Windows / Linux 仍未在宿主机完成真实启动和网络接管验收。FlClash 备份格式的直接互通未验证；当前备份采用 dclash 自身格式。完整功能差异和后续补齐项以 [功能对照](feature-parity.md) 为准。

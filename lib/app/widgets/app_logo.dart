@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../configs/app_identity.dart';
+
 class AppLogo extends StatelessWidget {
   const AppLogo({super.key, this.size = 40});
   final double size;
@@ -40,7 +42,7 @@ class AppLogo extends StatelessWidget {
                 isDark
                     ? 'assets/brand/app_logo_dark.png'
                     : 'assets/brand/app_logo.png',
-                semanticLabel: 'dclash',
+                semanticLabel: appDisplayName,
                 fit: BoxFit.contain,
                 filterQuality: FilterQuality.high,
               ),

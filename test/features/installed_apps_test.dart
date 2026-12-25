@@ -95,7 +95,7 @@ void main() {
   test(
     'Android adapter decodes inventory and reuses bounded icon requests',
     () async {
-      const channel = MethodChannel('test.cloudrift/apps');
+      const channel = MethodChannel('test.dclash/apps');
       final calls = <String>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (call) async {

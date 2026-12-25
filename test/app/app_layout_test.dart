@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:dclash_flutter/app/cloudrift_app.dart';
+import 'package:dclash_flutter/app/dclash_app.dart';
 import 'package:dclash_flutter/app/pages/dashboard/dashboard_layout_view.dart';
 import 'package:dclash_flutter/app/pages/settings/about_view.dart';
 import 'package:dclash_flutter/app/pages/settings/appearance_view.dart';
@@ -64,6 +64,9 @@ void main() {
 
   test('application translations have matching keys', () {
     final translations = AppTranslations().keys;
+    for (final strings in translations.values) {
+      expect(strings['appName'], 'dclash');
+    }
     expect(
       translations['zh_CN']!.keys.toSet(),
       translations['en_US']!.keys.toSet(),
@@ -75,7 +78,7 @@ void main() {
   ) async {
     await tester.binding.setSurfaceSize(const Size(1240, 850));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(const CloudriftApp());
+    await tester.pumpWidget(const DClashApp());
     await tester.pumpAndSettle();
 
     final surface = tester.widget<Material>(
@@ -95,7 +98,7 @@ void main() {
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1240, 850));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(const CloudriftApp());
+      await tester.pumpWidget(const DClashApp());
       await tester.pumpAndSettle();
 
       // Default floating card layout: top bar sits outside the rounded card.
@@ -201,7 +204,7 @@ void main() {
       (tester) async {
         await tester.binding.setSurfaceSize(size);
         addTearDown(() => tester.binding.setSurfaceSize(null));
-        await tester.pumpWidget(const CloudriftApp());
+        await tester.pumpWidget(const DClashApp());
         await tester.pumpAndSettle();
         for (final mode in ['light', 'dark']) {
           await tester.runAsync(
@@ -249,7 +252,7 @@ void main() {
       tester.view.resetViewPadding();
       tester.binding.setSurfaceSize(null);
     });
-    await tester.pumpWidget(const CloudriftApp());
+    await tester.pumpWidget(const DClashApp());
     await tester.pumpAndSettle();
     expect(
       tester.getRect(find.text('Dashboard').first).top,
@@ -292,7 +295,7 @@ void main() {
   ) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(const CloudriftApp());
+    await tester.pumpWidget(const DClashApp());
     await tester.pumpAndSettle();
 
     final dockItems = find.byWidgetPredicate(
@@ -325,7 +328,7 @@ void main() {
     );
     profiles.activeId.value = 'mobile-layout';
     Get.find<CoreService>().status.value = CoreStatus.running;
-    await tester.pumpWidget(const CloudriftApp());
+    await tester.pumpWidget(const DClashApp());
     await tester.pumpAndSettle();
 
     final title = tester.getRect(find.text('Dashboard').first);
@@ -374,7 +377,7 @@ void main() {
     );
     profiles.activeId.value = 'narrow-layout';
     Get.find<CoreService>().status.value = CoreStatus.running;
-    await tester.pumpWidget(const CloudriftApp());
+    await tester.pumpWidget(const DClashApp());
     await tester.pumpAndSettle();
 
     final controls = tester.getRect(
@@ -391,7 +394,7 @@ void main() {
   ) async {
     await tester.binding.setSurfaceSize(const Size(1240, 850));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(const CloudriftApp());
+    await tester.pumpWidget(const DClashApp());
     await tester.pumpAndSettle();
     unawaitedNavigatorPush(tester, const SettingsView());
     await tester.pumpAndSettle();
@@ -418,7 +421,7 @@ void main() {
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1240, 850));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(const CloudriftApp());
+      await tester.pumpWidget(const DClashApp());
       await tester.pumpAndSettle();
       unawaitedNavigatorPush(tester, const SettingsView(section: 'about'));
       await tester.pumpAndSettle();
@@ -492,7 +495,7 @@ void main() {
     });
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(const CloudriftApp());
+    await tester.pumpWidget(const DClashApp());
     await tester.pumpAndSettle();
     unawaitedNavigatorPush(tester, const SettingsView());
     await tester.pumpAndSettle();
@@ -561,7 +564,7 @@ void main() {
         ],
       ),
     );
-    await tester.pumpWidget(const CloudriftApp());
+    await tester.pumpWidget(const DClashApp());
     await tester.pumpAndSettle();
     expect(find.byType(ConnectButton), findsOneWidget);
     final core = Get.find<CoreService>();
@@ -653,7 +656,7 @@ void main() {
   testWidgets(
     'cancelled backup pickers do not announce successful backup or restore',
     (tester) async {
-      await tester.pumpWidget(const CloudriftApp());
+      await tester.pumpWidget(const DClashApp());
       await tester.pumpAndSettle();
       unawaitedNavigatorPush(tester, const BackupView());
       await tester.pumpAndSettle();

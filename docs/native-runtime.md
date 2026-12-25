@@ -1,8 +1,17 @@
 # Native runtime and build checks
 
-Cloudrift uses the vendored Mihomo bridge in `core/` and the retained Rust IPC,
+dclash uses the vendored Mihomo bridge in `core/` and the retained Rust IPC,
 QuickJS and desktop plugins in `plugins/`. Upstream provenance and licenses are
 recorded in `core/UPSTREAM.md` and `third_party/`.
+
+On Windows, `path_provider` uses the executable's company and product names
+to locate application data. Before opening any stores, the first non-preview
+launch moves the previous installation's data to `%APPDATA%\dclash\dclash`
+only if the old directory contains recognizable app data and the destination
+does not exist. Existing installations are never merged.
+
+On Linux, launching `dclash` after an in-place upgrade updates the executable
+path in an existing, unmodified autostart entry. Custom entries are preserved.
 
 ## Build prerequisites
 

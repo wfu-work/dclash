@@ -1,4 +1,4 @@
-import 'package:dclash_flutter/app/cloudrift_app.dart';
+import 'package:dclash_flutter/app/dclash_app.dart';
 import 'package:dclash_flutter/app/pages/settings/appearance_view.dart';
 import 'package:dclash_flutter/app/pages/settings/settings_controller.dart';
 import 'package:dclash_flutter/app/widgets/app_motion.dart';
@@ -102,7 +102,7 @@ void main() {
       Get.put(core);
       Get.put(SettingsController(settings, core));
 
-      await tester.pumpWidget(CloudriftApp(services: services));
+      await tester.pumpWidget(DClashApp(services: services));
       await tester.pumpAndSettle();
 
       Navigator.of(

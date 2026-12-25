@@ -237,7 +237,7 @@ windows-run: ## 启动 Windows 桌面调试版并支持热重载
 endif
 
 windows-release: ## 构建 Windows Release 目录（需在 Windows 宿主执行）
-	if exist "$(WINDOWS_BUILD_DIR)/Cloudrift.exe" (echo 检测到旧的 Cloudrift.exe，正在清理 Windows 构建缓存... && $(CARGO_ENV) $(FLUTTER_RUN) clean)
+	if exist "$(WINDOWS_BUILD_DIR)/Cloudrift.exe" (echo 检测到旧版可执行文件，正在清理 Windows 构建缓存... && $(CARGO_ENV) $(FLUTTER_RUN) clean)
 	$(CARGO_ENV) $(FLUTTER_PATH) $(FLUTTER_ENV) "$(DART)" tool/build.dart windows $(CARGO_ARG) --release --no-pub $(PREVIEW_ARG)
 
 ifeq ($(OS),Windows_NT)

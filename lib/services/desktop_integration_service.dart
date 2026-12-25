@@ -8,6 +8,7 @@ import 'package:proxy/proxy.dart';
 import 'package:tray/tray.dart';
 import 'package:window/window.dart';
 
+import '../configs/app_identity.dart';
 import '../configs/theme/app_theme.dart';
 import '../domains/clash_connection.dart';
 import '../domains/core_status.dart';
@@ -46,7 +47,7 @@ abstract final class DesktopTrayText {
     'allowLan': '允许局域网连接',
     'minimizeToTray': '关闭窗口时最小化到托盘',
     'launchAtLogin': '开机启动',
-    'quit': '退出 dclash',
+    'quit': '退出 $appDisplayName',
   };
 
   static String label(String key) => _values[key] ?? key;
@@ -260,11 +261,11 @@ class DesktopIntegrationService extends GetxService with WindowListener {
         isTemplate: Platform.isMacOS,
         size: Platform.isMacOS ? 17 : 20,
       ),
-      toolTip: '云渡 Cloudrift · ${DesktopTrayText.label(status.name)}',
+      toolTip: '$appDisplayName · ${DesktopTrayText.label(status.name)}',
       menu: [
         TrayMenuAction(
           icon: 'cloud',
-          label: '云渡 Cloudrift',
+          label: appDisplayName,
           detail: DesktopTrayText.label(status.name),
           statusTone: switch (status) {
             CoreStatus.running => TrayStatusTone.success,

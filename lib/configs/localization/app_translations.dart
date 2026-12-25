@@ -1,5 +1,6 @@
 import 'package:get/get.dart';
 
+import '../app_identity.dart';
 import 'builder_translations.dart';
 import 'feature_translations.dart';
 import 'settings_translations.dart';
@@ -22,8 +23,7 @@ class AppTranslations extends Translations {
   };
 
   static const _zh = <String, String>{
-    'appName': 'dclash',
-    'brandName': '云渡',
+    'appName': appDisplayName,
     'appTagline': '让连接，自由流动。',
     'home': '首页',
     'dashboard': '仪表盘',
@@ -282,8 +282,7 @@ class AppTranslations extends Translations {
   };
 
   static const _en = <String, String>{
-    'appName': 'dclash',
-    'brandName': 'dclash',
+    'appName': appDisplayName,
     'appTagline': 'Let your connections flow.',
     'home': 'Home',
     'dashboard': 'Dashboard',

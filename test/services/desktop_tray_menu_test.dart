@@ -70,8 +70,11 @@ void main() {
       CoreStatus.failed: TrayStatusTone.error,
     }.entries) {
       core.status.value = entry.key;
-      final items = desktop.buildTraySpec().menu;
+      final spec = desktop.buildTraySpec();
+      expect(spec.toolTip, 'dclash · ${DesktopTrayText.label(entry.key.name)}');
+      final items = spec.menu;
       final header = items.first as TrayMenuAction;
+      expect(header.label, 'dclash');
       expect(header.statusTone, entry.value);
       expect(header.detail, DesktopTrayText.label(entry.key.name));
       expect(header.enabled, isFalse);

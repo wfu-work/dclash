@@ -1,6 +1,6 @@
 # Third-party acknowledgements
 
-Cloudrift (云渡) is a Flutter/GetX derivative of [FlClash](https://github.com/chen08209/FlClash), source baseline 8d4f9744 (v0.9.1), Copyright FlClash contributors, licensed GPL-3.0. Reused Go wrapper, platform integration, plugins, resource data and font assets retain their original licenses. Changes: GetX application architecture, Cloudrift application identity, reusable UI, configuration and persistence services.
+dclash is a Flutter/GetX derivative of [FlClash](https://github.com/chen08209/FlClash), source baseline 8d4f9744 (v0.9.1), Copyright FlClash contributors, licensed GPL-3.0. Reused Go wrapper, platform integration, plugins, resource data and font assets retain their original licenses. Changes: GetX application architecture, dclash application identity, reusable UI, configuration and persistence services.
 
 The proxy engine is [mihomo](https://github.com/MetaCubeX/mihomo) via the FlClash branch at commit 8380d0e7462f061a964323e9bf3129a236fcc5d5. See core/Clash.Meta/LICENSE. Flutter Rust Bridge, rquickjs/QuickJS, local plugins and their dependency licenses remain applicable. JetBrains Mono is distributed under SIL Open Font License; see assets/fonts/ and the upstream project for font notices.
 

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:get/get.dart';
 import 'package:local_notifier/local_notifier.dart';
 
+import '../configs/app_identity.dart';
 import 'profile_service.dart';
 import 'settings_service.dart';
 
@@ -73,7 +74,7 @@ class ProfileNotificationService extends GetxService {
 
   Future<void> sendNative(String title, String body) async {
     await localNotifier.setup(
-      appName: 'dclash',
+      appName: appDisplayName,
       shortcutPolicy: ShortcutPolicy.requireCreate,
     );
     final notification = LocalNotification(title: title, body: body);

@@ -67,7 +67,7 @@ $legacyExecutable = Join-Path $buildPath "Cloudrift.exe"
 $iconPath = Resolve-ProjectPath "windows/runner/resources/app_icon.ico"
 
 if (Test-Path -LiteralPath $legacyExecutable -PathType Leaf) {
-    throw "Windows Release 目录仍包含旧的 Cloudrift.exe：$legacyExecutable。请先执行 make windows-release，让构建缓存自动清理后再打包。"
+    throw "Windows Release 目录仍包含旧版可执行文件。请先执行 make windows-release，让构建缓存自动清理后再打包。"
 }
 if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
     throw "未找到 Windows Release 构建产物：$executable。请先执行 make windows-release。"

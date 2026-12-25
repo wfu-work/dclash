@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:dclash_flutter/app/cloudrift_app.dart';
+import 'package:dclash_flutter/app/dclash_app.dart';
 import 'package:dclash_flutter/app/pages/profiles/profiles_controller.dart';
 import 'package:dclash_flutter/configs/app_services.dart';
 import 'package:dclash_flutter/domains/script_library.dart';
@@ -208,7 +208,7 @@ void main() {
       core: c,
       backup: BackupService(p, s),
     );
-    await tester.pumpWidget(CloudriftApp(services: services));
+    await tester.pumpWidget(DClashApp(services: services));
     await tester.pumpAndSettle();
     GetMaterialApp root() =>
         tester.widget<GetMaterialApp>(find.byType(GetMaterialApp));

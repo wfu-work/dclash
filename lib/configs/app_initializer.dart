@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../platform/startup.dart';
+import '../platform/windows_app_data.dart';
 import 'app_services.dart';
 import '../services/app_feedback.dart';
 import '../services/backup_service.dart';
@@ -40,9 +42,15 @@ abstract final class AppInitializer {
       Directory? storageDirectory;
       if (preview) {
         temporaryDirectory = await Directory.systemTemp.createTemp(
-          'cloudrift-preview-',
+          'dclash-preview-',
         );
       } else {
+        if (Platform.isWindows && supportDirectory == null) {
+          final roaming = Platform.environment['APPDATA'];
+          if (roaming != null && roaming.isNotEmpty) {
+            await migrateWindowsAppData(Directory(roaming));
+          }
+        }
         storageDirectory =
             supportDirectory ?? await getApplicationSupportDirectory();
         await storageDirectory.create(recursive: true);
@@ -140,6 +148,9 @@ abstract final class AppInitializer {
       if (link != null) Get.put(link, permanent: true);
       if (!preview &&
           (Platform.isMacOS || Platform.isWindows || Platform.isLinux)) {
+        if (Platform.isLinux && supportDirectory == null) {
+          await DesktopStartup.migrateLinuxAutostart();
+        }
         await settings.set(
           'launchAtLogin',
           await core.isLaunchAtLoginEnabled(),

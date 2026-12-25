@@ -41,9 +41,7 @@ void main() {
   late Directory directory;
   late ProfileService profiles;
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp(
-      'cloudrift_profiles_test_',
-    );
+    directory = await Directory.systemTemp.createTemp('dclash_profiles_test_');
     profiles = ProfileService(directory: directory);
     await profiles.initialize();
   });

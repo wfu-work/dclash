@@ -1,5 +1,5 @@
 name: dclash_flutter
-description: 云渡 Cloudrift — a GetX proxy client based on FlClash and mihomo.
+description: dclash — a GetX proxy client based on FlClash and mihomo.
 publish_to: none
 version: 0.1.0
 environment:

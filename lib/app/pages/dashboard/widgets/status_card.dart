@@ -115,14 +115,16 @@ class StatusCard extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Text(
-        active ? 'appTagline'.tr : 'brandName'.tr,
+        active ? 'appTagline'.tr : 'appName'.tr,
         style: Theme.of(
           context,
         ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w500),
       ),
       const SizedBox(height: 6),
       Text(
-        active ? controller.profiles.active?.name ?? 'dclash' : 'localMode'.tr,
+        active
+            ? controller.profiles.active?.name ?? 'appName'.tr
+            : 'localMode'.tr,
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
         style: Theme.of(context).textTheme.bodySmall,

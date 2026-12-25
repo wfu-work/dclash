@@ -13,7 +13,7 @@ void main() {
     'effective preview merges settings while core remains stopped',
     () async {
       final directory = await Directory.systemTemp.createTemp(
-        'cloudrift-preview-test-',
+        'dclash-preview-test-',
       );
       final profiles = ProfileService(directory: directory);
       await profiles.initialize();

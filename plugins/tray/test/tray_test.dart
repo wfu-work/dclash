@@ -70,7 +70,7 @@ void main() {
             menuIcons: icons ? {'cloud': mask} : const {},
             menu: const [
               TrayMenuAction(
-                label: 'Cloudrift',
+                label: 'dclash',
                 icon: 'cloud',
                 statusTone: TrayStatusTone.success,
                 enabled: false,

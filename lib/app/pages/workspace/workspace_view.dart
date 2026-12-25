@@ -139,7 +139,7 @@ class WorkspaceView extends GetView<WorkspaceController> {
                                           ),
                                           icon: icons[index],
                                           items: [
-                                            'brandName'.tr,
+                                            'appName'.tr,
                                             labels[index].tr,
                                           ],
                                           floating: floating,
@@ -232,18 +232,9 @@ class WorkspaceView extends GetView<WorkspaceController> {
               const AppLogo(size: 36),
               const SizedBox(width: 10),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'brandName'.tr,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    Text(
-                      'dclash',
-                      style: Theme.of(context).textTheme.labelSmall,
-                    ),
-                  ],
+                child: Text(
+                  'appName'.tr,
+                  style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
             ],
